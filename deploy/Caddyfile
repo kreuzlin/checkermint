@@ -71,6 +71,51 @@
 	}
 }
 
+# Forgejo, the club's Git server (ADR 0023), on its own host name, e.g.
+# git.example.ch. It is a separate Compose project (repository
+# kreuzlin/checkermint-git) reached over the shared Docker network
+# "forgejo-proxy"; only this Caddy joins it. If Forgejo is stopped, only
+# this host answers 502. Without GIT_ADDRESS, compose.prod.yaml sets a
+# harmless placeholder.
+{$GIT_ADDRESS} {
+	header {
+		# Never indexed, like the main site; Forgejo itself requires a
+		# sign-in for every page.
+		X-Robots-Tag "noindex, nofollow"
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy same-origin
+		# No third-party requests from the browser, not even for an external
+		# image in a README (Forgejo needs inline scripts and styles).
+		Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; media-src 'self' blob:; worker-src 'self' blob:; frame-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'"
+		-Server
+	}
+
+	# Whole request, including a git push over HTTPS. Forgejo limits browser
+	# uploads to 10 MB per file (checkermint-git, ADR 0002).
+	request_body {
+		max_size 100MB
+	}
+
+	# robots.txt from Caddy: also served while Forgejo is down.
+	handle /robots.txt {
+		header Content-Type "text/plain; charset=utf-8"
+		respond <<TXT
+			User-agent: *
+			Disallow: /
+			TXT 200
+	}
+
+	handle {
+		reverse_proxy forgejo:3000
+	}
+
+	log {
+		output stdout
+		format console
+	}
+}
+
 # Other host names (e.g. www.example.ch) redirect permanently to the main
 # address, keeping the path. Caddy gets certificates for them too.
 # Without REDIRECT_ADDRESSES, compose.prod.yaml sets a harmless placeholder.

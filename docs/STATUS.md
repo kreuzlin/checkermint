@@ -10,7 +10,7 @@ Next project, approved by the maintainer 2026-11-21:
 [`GEARSBOT_BRIEF.md`](GEARSBOT_BRIEF.md) (GearsBot simulator; see
 "GearsBot" below).
 
-_Last updated: 2026-11-29 (PR "Allow the git DNS record for Forgejo")_
+_Last updated: 2026-11-29 (PR "Proxy git.checkermint.ch to Forgejo")_
 
 ## Live
 
@@ -40,6 +40,7 @@ _Last updated: 2026-11-29 (PR "Allow the git DNS record for Forgejo")_
 |---|---|
 | Server | UpCloud `de-fra1` (Frankfurt), `85.9.202.23` / `2a04:3542:1000:910:9010:e8ff:fe50:74f8`, Ubuntu 26.04.1, 2 cores / 2 GB / 30 GB, 2 GB swap, time zone Europe/Zurich, `ufw` (22, 80, 443 tcp/udp), unattended upgrades. Set up 2026-11-20 by Claude (deployment.md, section 1) |
 | Access | `ssh deploy@85.9.202.23` (key only, root login and passwords disabled, passwordless sudo, member of `docker`) |
+| Forgejo | Separate project `kreuzlin/checkermint-git` in `/srv/checkermint-git` (ADR 0023), Forgejo 15 LTS, memory limit 512 MB, own nightly backup at 01:30 (cron of `deploy`). Caddy block `{$GIT_ADDRESS}` → `forgejo:3000` over the external network `forgejo-proxy` (`172.30.0.0/24`, created 2026-11-29; only `caddy` joins it); `GIT_ADDRESS=git.checkermint.ch` in `.env` |
 | Docker | Docker Engine 29.10 with Compose 5.8 from Docker's apt repository; `/etc/docker/daemon.json` limits container logs to 5 × 10 MB = 50 MB per container (maintainer's decision 2026-11-20, #97); logs also go when a container is recreated |
 | App | `/srv/checkermint` (git checkout), `compose.prod.yaml`: `db` (PostgreSQL 18), `web` (GHCR image, Gunicorn), `caddy` (HTTPS), `sim` (GearsBot, own GHCR image, since #142) |
 | Secrets | `/srv/checkermint/.env` on the server only |

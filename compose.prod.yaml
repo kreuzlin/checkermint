@@ -51,12 +51,19 @@ services:
       UPLOAD_MAX_REQUEST_MB: ${UPLOAD_MAX_REQUEST_MB:-100}
       # GearsBot simulator host (ADR 0019). Default: a harmless placeholder.
       SIM_ADDRESS: ${SIM_ADDRESS:-http://sim.localhost}
+      # Forgejo host (ADR 0023). Default: a harmless placeholder.
+      GIT_ADDRESS: ${GIT_ADDRESS:-http://git.localhost}
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
       # Optional server-specific snippets (e.g. Basic Auth), not in git.
       - ./deploy/caddy.d:/etc/caddy/caddy.d:ro
       - caddy_data:/data
       - caddy_config:/config
+    # forgejo-proxy: shared only with Forgejo (ADR 0023), created once on
+    # the server (docs/deployment.md, section 10).
+    networks:
+      - default
+      - forgejo-proxy
     depends_on:
       - web
       - sim
@@ -72,6 +79,13 @@ services:
       CHECKERMINT_ORIGIN: https://${SITE_ADDRESS}
     expose:
       - "8080"
+
+networks:
+  # Created once with
+  #   docker network create --driver bridge --subnet 172.30.0.0/24 forgejo-proxy
+  # Must exist, even when Forgejo is not running.
+  forgejo-proxy:
+    external: true
 
 volumes:
   postgres_data:
