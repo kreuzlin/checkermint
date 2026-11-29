@@ -10,7 +10,7 @@ Next project, approved by the maintainer 2026-11-21:
 [`GEARSBOT_BRIEF.md`](GEARSBOT_BRIEF.md) (GearsBot simulator; see
 "GearsBot" below).
 
-_Last updated: 2026-11-29 (PR "Proxy git.checkermint.ch to Forgejo")_
+_Last updated: 2026-11-29 (PR "Record Forgejo on git.checkermint.ch as live")_
 
 ## Live
 
@@ -26,7 +26,7 @@ _Last updated: 2026-11-29 (PR "Proxy git.checkermint.ch to Forgejo")_
   "Code" with the 61 GearsBot challenges (unpublished drafts). Email
   goes out via Hostpoint SMTP since 2026-11-20 (#42).
 - Deployed commit: `curl -s https://checkermint.ch/version`, compare with
-  `git rev-parse origin/main`. Last deploy: 2026-11-21, `f2ba1d1` (#159). Docs- or CI-only changes need no deploy (the live
+  `git rev-parse origin/main`. Last deploy: 2026-11-29, `b376779` (#163, Caddy recreated for the Forgejo block). Docs- or CI-only changes need no deploy (the live
   commit then lags behind `main`).
 - Search engines: never indexed (brief, section 4). Django sends
   `X-Robots-Tag: noindex, nofollow` on every response, `/robots.txt`
@@ -40,7 +40,7 @@ _Last updated: 2026-11-29 (PR "Proxy git.checkermint.ch to Forgejo")_
 |---|---|
 | Server | UpCloud `de-fra1` (Frankfurt), `85.9.202.23` / `2a04:3542:1000:910:9010:e8ff:fe50:74f8`, Ubuntu 26.04.1, 2 cores / 2 GB / 30 GB, 2 GB swap, time zone Europe/Zurich, `ufw` (22, 80, 443 tcp/udp), unattended upgrades. Set up 2026-11-20 by Claude (deployment.md, section 1) |
 | Access | `ssh deploy@85.9.202.23` (key only, root login and passwords disabled, passwordless sudo, member of `docker`) |
-| Forgejo | Separate project `kreuzlin/checkermint-git` in `/srv/checkermint-git` (ADR 0023), Forgejo 15 LTS, memory limit 512 MB, own nightly backup at 01:30 (cron of `deploy`). Caddy block `{$GIT_ADDRESS}` → `forgejo:3000` over the external network `forgejo-proxy` (`172.30.0.0/24`, created 2026-11-29; only `caddy` joins it); `GIT_ADDRESS=git.checkermint.ch` in `.env` |
+| Forgejo | Separate project `kreuzlin/checkermint-git` in `/srv/checkermint-git` (ADR 0023), Forgejo 15 LTS, memory limit 512 MB, own nightly backup at 01:30 (cron of `deploy`). Caddy block `{$GIT_ADDRESS}` → `forgejo:3000` over the external network `forgejo-proxy` (`172.30.0.0/24`, created 2026-11-29; only `caddy` joins it); `GIT_ADDRESS=git.checkermint.ch` in `.env` (set 2026-11-29). Live since 2026-11-29: Let's Encrypt certificate for `git.checkermint.ch` via Caddy, `http` → `https`, `robots.txt` and `X-Robots-Tag` from the block, nothing visible without sign-in. State and runbook in that repository's `docs/STATUS.md` |
 | Docker | Docker Engine 29.10 with Compose 5.8 from Docker's apt repository; `/etc/docker/daemon.json` limits container logs to 5 × 10 MB = 50 MB per container (maintainer's decision 2026-11-20, #97); logs also go when a container is recreated |
 | App | `/srv/checkermint` (git checkout), `compose.prod.yaml`: `db` (PostgreSQL 18), `web` (GHCR image, Gunicorn), `caddy` (HTTPS), `sim` (GearsBot, own GHCR image, since #142) |
 | Secrets | `/srv/checkermint/.env` on the server only |
@@ -48,7 +48,7 @@ _Last updated: 2026-11-29 (PR "Proxy git.checkermint.ch to Forgejo")_
 | Backups | cron 02:00 `scripts/backup.sh`: database dump (14 days) and `media.tar` (latest only) in `backups/` (ADR 0017); restore test `scripts/test-restore.sh`; first nightly run 2026-11-21 02:00 OK (dump and `media.tar`); UpCloud backup daily at 02:15 (set by the maintainer 2026-11-20, after the dump); must include the `media` volume (ADR 0009) |
 | Cron | `deploy`'s crontab: `0 2 * * * cd /srv/checkermint && scripts/backup.sh` (switched from `backup-db.sh` after #107, 2026-11-20) |
 | Mail | Hostpoint SMTP `asmtp.mail.hostpoint.ch:465` (SSL), login and sender `mail@checkermint.ch` (mailbox created by the maintainer 2026-11-19). Outbound 465/587 not blocked by UpCloud. SPF `redirect=spf-permissive.mail.hostpoint.ch`, DKIM (three keys, selectors `20261121-{rsa1024,rsa2048,ed25519}-2051a403`) and DMARC `p=quarantine` enabled by the maintainer at Hostpoint 2026-11-21; sender policy "only with the mailbox's own user" fits (login, `DEFAULT_FROM_EMAIL` and `SERVER_EMAIL` are all `mail@checkermint.ch`) |
-| DNS | Hostpoint; only apex, `www`, `sim` and `git` of checkermint.ch are changed (#2, GearsBot brief, Forgejo 2026-11-29); `sim` and `git` are only added. Apex and `www` point to the server (A and AAAA) since 2026-11-20; `sim` (A and AAAA, GearsBot simulator) added by the maintainer 2026-11-21; `git` (A and AAAA, Forgejo of `kreuzlin/checkermint-git`) to be added by the maintainer; until then the name resolves to Hostpoint web hosting through a wildcard record; MX records unchanged |
+| DNS | Hostpoint; only apex, `www`, `sim` and `git` of checkermint.ch are changed (#2, GearsBot brief, Forgejo 2026-11-29); `sim` and `git` are only added. Apex and `www` point to the server (A and AAAA) since 2026-11-20; `sim` (A and AAAA, GearsBot simulator) added by the maintainer 2026-11-21; `git` (A and AAAA, Forgejo of `kreuzlin/checkermint-git`) added by the maintainer 2026-11-29; MX records unchanged |
 | GearsBot | pinned upstream commit `c0549600a26f` (`sim/gears/UPSTREAM`), set 2026-11-21; monthly update PRs by the workflow "GearsBot update" (ADR 0020) |
 | CI | GitHub Actions: on pull requests lint + tests and, in parallel, an image build (no push); on `main` only the `linux/amd64` image build and push to `ghcr.io/kreuzlin/checkermint` (`latest`, `sha-<commit>`), no second test run (#118, #119); runs on `main` are queued, never cancelled |
 | GitHub | Squash merge only (PR title/body), auto-merge, head branches deleted; ruleset "protect main" active (PR, CI checks, branch up to date with `main` since #119, no force push/deletion); labels `ops`, `content`, `bug`, `enhancement` |
