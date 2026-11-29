@@ -39,7 +39,9 @@ Report the result to the maintainer in German before starting new work.
 - Live on https://checkermint.ch (server details in `docs/STATUS.md`). DNS
   changes are done by the maintainer; only the apex and `www` records of
   checkermint.ch are ever changed, plus the new `sim` record for the
-  simulator (GearsBot brief; only added, never another record).
+  simulator (GearsBot brief) and the new `git` record for the club's
+  Forgejo (repository `kreuzlin/checkermint-git`, maintainer's decision
+  2026-11-29). `sim` and `git` are only added, never another record.
 - Tasks, topics, hints, badges and accounts are maintained by coaches through
   the Django admin – the admin must be understandable for non-technical users
   (German `verbose_name`s, help texts, sensible list views and filters).
