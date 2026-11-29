@@ -404,3 +404,30 @@ issue are tracked there.
 
 - [ ] `docs/STATUS.md`: the app is productive (date).
 - [ ] Participants get their accounts.
+
+## 10. Forgejo (git host)
+
+The club's Forgejo is a separate project (repository
+`kreuzlin/checkermint-git`, checkout `/srv/checkermint-git`, runbook in its
+`docs/operations.md`). Checkermint only proxies to it (ADR 0023):
+
+- **Network**, once per server, before `compose.prod.yaml` starts (Caddy
+  joins it; without it Caddy does not start, even if Forgejo is not
+  installed):
+
+  ```bash
+  docker network create --driver bridge --subnet 172.30.0.0/24 forgejo-proxy
+  ```
+
+  Created on the Checkermint server on 2026-11-29.
+- **DNS**: A and AAAA record `git` → the server (maintainer, at Hostpoint).
+- **`.env`**: `GIT_ADDRESS=git.checkermint.ch` once the record resolves on
+  the authoritative name servers, then deploy (`scripts/deploy.sh`
+  recreates Caddy when its environment changes). Caddy gets the
+  certificate on the first request.
+- **Check**: `curl -sI https://git.checkermint.ch/` → `303` to `/user/login`
+  with `X-Robots-Tag: noindex, nofollow`; `curl -s https://git.checkermint.ch/robots.txt`
+  → `Disallow: /`; `http://` redirects to `https://`.
+- If Forgejo is stopped, `git.checkermint.ch` answers `502`; Checkermint is
+  not affected.
+

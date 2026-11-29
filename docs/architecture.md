@@ -312,7 +312,8 @@ Browser ──HTTPS──▶ caddy ──▶ web (Gunicorn + Django, WhiteNoise 
    │                 │              │
    │                 │              ├── media volume (private uploads)
    │                 │              └── db (PostgreSQL)
-   │                 └──▶ sim (Caddy with the GearsBot files, sim.<domain>)
+   │                 ├──▶ sim (Caddy with the GearsBot files, sim.<domain>)
+   │                 └──▶ forgejo (separate project, git.<domain>, network forgejo-proxy)
    └── GearsBot in the browser fetches task world JSON from web (CORS)
 ```
 
@@ -324,6 +325,12 @@ Browser ──HTTPS──▶ caddy ──▶ web (Gunicorn + Django, WhiteNoise 
   in the `media` volume, mounted only here, and are served by Django after
   an access check (ADR 0009) – never from a public `/media/` URL.
 - **db**: PostgreSQL 18, data in the `postgres_data` volume.
+- **forgejo** (not part of this Compose project): the club's Git server
+  (ADR 0023, repository `kreuzlin/checkermint-git`, checkout
+  `/srv/checkermint-git`). Only `caddy` is attached to the external network
+  `forgejo-proxy` and proxies `GIT_ADDRESS` to `forgejo:3000`; Forgejo has
+  no access to `web`, `db` or the volumes. Checkermint does not depend on
+  it (ADR 0023).
 - **sim**: the GearsBot simulator on its own origin `SIM_ADDRESS`
   (ADR 0019): image `ghcr.io/kreuzlin/checkermint-sim` with the files of the
   pinned upstream commit and its own Caddy (port 8080, Docker network only)
