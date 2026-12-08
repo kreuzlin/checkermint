@@ -1,16 +1,16 @@
 # Exceptions for the Trivy scans (ADR 0024). Used by .github/workflows/ci.yml
-# (pull requests) and .github/workflows/trivy.yml (weekly scan).
+# (pull requests), sim.yml (simulator image) and trivy.yml (weekly scan).
 #
 # An exception weakens a required check, so it needs the maintainer's OK
 # (CLAUDE.md). Every entry names the reason and expires: after
-# `expired_at`, Trivy reports the finding again. Example:
-#
-# vulnerabilities:
-#   - id: CVE-2026-12345
-#     statement: >-
-#       Only in libfoo's TLS client, which the app never uses. No fixed
-#       Debian package yet in python:3.14-slim. Agreed by the maintainer on
-#       2026-12-08.
-#     expired_at: 2027-01-31
+# `expired_at`, Trivy reports the finding again.
 
-vulnerabilities: []
+vulnerabilities:
+  - id: CVE-2026-78661
+    statement: >-
+      golang.org/x/net/html (DoS via crafted HTML) in the Caddy 2.11.9
+      binary of caddy:2.11 (main Caddy and simulator image). Caddy only
+      parses HTML with the templates handler, which none of our Caddyfiles
+      use. Fixed in x/net 0.62.0; remove once a Caddy release ships it.
+      Proposed in #168, needs the maintainer's OK.
+    expired_at: 2027-01-31
