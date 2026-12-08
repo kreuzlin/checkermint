@@ -1,5 +1,6 @@
 # CI: lint and test every pull request; build the production image for
-# linux/amd64 (ADR 0006) on pull requests and push it to GHCR from main.
+# linux/amd64 (ADR 0006) on pull requests, scan it with Trivy (ADR 0024) and
+# push it to GHCR from main.
 #
 # Tests run only on pull requests (#119). They test the merge result with
 # the current main, and the ruleset requires branches to be up to date
@@ -112,9 +113,9 @@ jobs:
       - name: Bundle matches the pin
         run: python3 sim/gears/check.py verify /tmp/gears
 
-  # Runs at the same time as the tests (#118): on pull requests it only
-  # checks that the image builds; both jobs are required checks. On main it
-  # is the only job and pushes the image (#119).
+  # Runs at the same time as the tests (#118): on pull requests it checks
+  # that the image builds and scans it with Trivy (ADR 0024); both jobs are
+  # required checks. On main it is the only job and pushes the image (#119).
   image:
     name: Build image (linux/amd64)
     runs-on: ubuntu-latest
@@ -149,7 +150,8 @@ jobs:
             type=sha,format=long
             type=raw,value=latest,enable={{is_default_branch}}
 
-      # Pull requests: build only, to verify the Dockerfile on amd64.
+      # Pull requests: build and load into the runner's Docker under a local
+      # name, to verify the Dockerfile on amd64 and scan the image below.
       # main: build and push.
       - name: Build and push
         uses: docker/build-push-action@v7
@@ -157,9 +159,29 @@ jobs:
           context: .
           platforms: linux/amd64
           push: ${{ env.PUSH == 'true' }}
-          tags: ${{ steps.meta.outputs.tags }}
+          load: ${{ env.PUSH != 'true' }}
+          tags: ${{ env.PUSH == 'true' && steps.meta.outputs.tags || 'local/checkermint:scan' }}
           labels: ${{ steps.meta.outputs.labels }}
           # Shown by the website at /version.
           build-args: GIT_COMMIT=${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      # Pull requests only (the branch must be up to date with main, so this
+      # is the code that lands). Fails on HIGH or CRITICAL vulnerabilities
+      # that have a fix, and on secrets baked into the image. Exceptions:
+      # .trivyignore.yaml, each with a reason and an expiry date (ADR 0024).
+      # Pinned to the full commit SHA, never a tag: the trivy-action tags
+      # were hijacked in March 2026 (CVE-2026-33634).
+      - name: Scan image with Trivy
+        if: env.PUSH != 'true'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.70.0
+          image-ref: local/checkermint:scan
+          scanners: vuln,secret
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          trivyignores: .trivyignore.yaml
+          exit-code: "1"
+          format: table

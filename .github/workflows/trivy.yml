@@ -1,0 +1,61 @@
+# Weekly Trivy scan of the images that run on the server (ADR 0024): the
+# `latest` app image and the `latest` simulator image from GHCR. Pull
+# requests already scan the app image before it is merged; this run catches
+# vulnerabilities that are found later in images that are already live. A
+# failed run is the signal: GitHub notifies the maintainer, and the fix is a
+# rebuild with updated packages (or a documented exception in
+# .trivyignore.yaml).
+
+name: Trivy
+
+on:
+  schedule:
+    # Mondays 05:17 UTC, before the working day in Switzerland.
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    name: Scan ${{ matrix.image }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - checkermint
+          - checkermint-sim
+
+    steps:
+      # For .trivyignore.yaml.
+      - uses: actions/checkout@v7
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Pull the live image
+        run: docker pull "ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}:latest"
+
+      # Same settings as in ci.yml; pinned to the full commit SHA (ADR 0024).
+      - name: Scan image with Trivy
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.70.0
+          image-ref: ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}:latest
+          scanners: vuln,secret
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          trivyignores: .trivyignore.yaml
+          exit-code: "1"
+          format: table

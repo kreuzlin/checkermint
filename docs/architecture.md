@@ -345,7 +345,10 @@ Browser ──HTTPS──▶ caddy ──▶ web (Gunicorn + Django, WhiteNoise 
 ## Delivery
 
 1. Pull request → CI: Ruff, `manage.py check`, missing-migration check,
-   tests, and in parallel the image build (no push).
+   tests, and in parallel the image build (no push) with a Trivy scan of
+   the image: fixable HIGH/CRITICAL vulnerabilities or secrets fail the
+   check (ADR 0024). A weekly workflow scans the live `latest` app and
+   simulator images again.
 2. Merge to `main` (only when the branch is up to date with `main`, so the
    tested merge result is exactly what lands) → CI builds and pushes
    `ghcr.io/kreuzlin/checkermint:latest` and `:sha-<commit>`; the tests are
