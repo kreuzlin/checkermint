@@ -116,6 +116,33 @@ jobs:
       - name: Bundle matches the pin
         run: python3 sim/gears/check.py verify /tmp/gears
 
+  # The production Caddyfile must load with the Caddy version of
+  # compose.prod.yaml (e.g. after a Caddy upgrade). Placeholder addresses,
+  # no certificates: only parsing and adapting are checked.
+  caddy:
+    name: Caddy config
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Validate deploy/Caddyfile
+        run: |
+          image=$(sed -n 's/^    image: \(caddy:.*\)$/\1/p' compose.prod.yaml)
+          echo "Caddy image: $image"
+          test -n "$image"
+          docker run --rm \
+            -e SITE_ADDRESS=example.test \
+            -e REDIRECT_ADDRESSES=www.example.test \
+            -e SIM_ADDRESS=sim.example.test \
+            -e GIT_ADDRESS=git.example.test \
+            -e UPLOAD_MAX_REQUEST_MB=100 \
+            -v "$PWD/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" \
+            -v "$PWD/deploy/caddy.d:/etc/caddy/caddy.d:ro" \
+            "$image" caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+
   # Runs at the same time as the tests (#118): on pull requests it checks
   # that the image builds and scans it with Trivy (ADR 0024); both jobs are
   # required checks. On main it is the only job and pushes the image (#119).
