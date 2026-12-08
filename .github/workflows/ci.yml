@@ -13,6 +13,9 @@ on:
   pull_request:
   push:
     branches: [main]
+  # Rebuild and push the image from main without a code change, e.g. after
+  # the weekly Trivy scan found fixed OS packages (ADR 0024).
+  workflow_dispatch:
 
 # Pull requests: a new push cancels the running check of the same PR.
 # main: runs are never cancelled but queued, so every merge gets its image
@@ -125,8 +128,9 @@ jobs:
       packages: write
 
     env:
-      # Push only from main, and never from the template repository itself.
-      PUSH: ${{ github.event_name == 'push' && !github.event.repository.is_template }}
+      # Push only from main (merge or manual run), and never from the
+      # template repository itself.
+      PUSH: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && !github.event.repository.is_template }}
 
     steps:
       - uses: actions/checkout@v7
@@ -150,6 +154,12 @@ jobs:
             type=sha,format=long
             type=raw,value=latest,enable={{is_default_branch}}
 
+      # Changes once a day: rebuilds the layer with the OS security updates
+      # (Dockerfile, ADR 0024).
+      - name: Date for OS updates
+        id: date
+        run: echo "today=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+
       # Pull requests: build and load into the runner's Docker under a local
       # name, to verify the Dockerfile on amd64 and scan the image below.
       # main: build and push.
@@ -162,8 +172,10 @@ jobs:
           load: ${{ env.PUSH != 'true' }}
           tags: ${{ env.PUSH == 'true' && steps.meta.outputs.tags || 'local/checkermint:scan' }}
           labels: ${{ steps.meta.outputs.labels }}
-          # Shown by the website at /version.
-          build-args: GIT_COMMIT=${{ github.sha }}
+          # GIT_COMMIT is shown by the website at /version.
+          build-args: |
+            GIT_COMMIT=${{ github.sha }}
+            OS_UPDATES_DATE=${{ steps.date.outputs.today }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 

@@ -37,6 +37,15 @@ code; workflows pinned to a safe commit SHA did not.
   and the Trivy binary version is set explicitly (`v0.70.0`). Tags are never
   used for these two. Updates are deliberate PRs that check the new release
   first.
+- **Keep the image clean** so the gate rarely blocks: the Dockerfile
+  installs the Debian security updates on top of `python:3.14-slim` (the
+  official image often lags behind Debian), in a layer that CI rebuilds once
+  a day (build argument `OS_UPDATES_DATE`), and removes `pip`, which the
+  app does not use (it installs with uv) and whose vendored libraries
+  (urllib3, msgpack, setuptools' `pkg_resources`) were the only Python
+  findings of the first scan. The CI workflow can be run by hand on `main`
+  (`workflow_dispatch`) to rebuild and push the image without a code change,
+  e.g. after the weekly scan found fixed packages; then deploy as usual.
 - **Exceptions** go into `.trivyignore.yaml`, one entry per finding with a
   reason (`statement`) and an expiry date (`expired_at`). An exception
   weakens a required check, so it needs the maintainer's OK (CLAUDE.md).
@@ -49,8 +58,9 @@ code; workflows pinned to a safe commit SHA did not.
 - A vulnerable dependency or base image can no longer be merged unnoticed,
   and live images are checked again every week.
 - The image job takes a little longer on pull requests (Trivy database
-  download, cached per day, plus the scan); it still runs in parallel with
-  the tests.
+  download, cached per day, plus the scan), and the first build of a day
+  also installs the OS updates and the Python dependencies again; it still
+  runs in parallel with the tests.
 - A newly published vulnerability in the base image can block all pull
   requests until a fixed package is available or an exception is agreed.
   `ignore-unfixed` keeps this rare: a finding only blocks once a fix exists,
