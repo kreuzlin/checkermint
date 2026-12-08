@@ -10,7 +10,7 @@ Next project, approved by the maintainer 2026-11-21:
 [`GEARSBOT_BRIEF.md`](GEARSBOT_BRIEF.md) (GearsBot simulator; see
 "GearsBot" below).
 
-_Last updated: 2026-12-08 (PR "Upgrade Caddy to 2.11 and scan the simulator image")_
+_Last updated: 2026-12-08 (PR "Record the Caddy 2.11 deploy and the Trivy result")_
 
 ## Live
 
@@ -26,7 +26,7 @@ _Last updated: 2026-12-08 (PR "Upgrade Caddy to 2.11 and scan the simulator imag
   "Code" with the 61 GearsBot challenges (unpublished drafts). Email
   goes out via Hostpoint SMTP since 2026-11-20 (#42).
 - Deployed commit: `curl -s https://checkermint.ch/version`, compare with
-  `git rev-parse origin/main`. Last deploy: 2026-11-29, `b376779` (#163, Caddy recreated for the Forgejo block). Docs- or CI-only changes need no deploy (the live
+  `git rev-parse origin/main`. Last deploy: 2026-12-08, `4f6498b` (#167 Trivy and #169 Caddy 2.11; `web`, `sim` and `caddy` recreated, no migrations; Caddy 2.11.9 live, certificates unchanged; `sim` and `git` answer as before). Docs- or CI-only changes need no deploy (the live
   commit then lags behind `main`).
 - Search engines: never indexed (brief, section 4). Django sends
   `X-Robots-Tag: noindex, nofollow` on every response, `/robots.txt`
@@ -50,7 +50,7 @@ _Last updated: 2026-12-08 (PR "Upgrade Caddy to 2.11 and scan the simulator imag
 | Mail | Hostpoint SMTP `asmtp.mail.hostpoint.ch:465` (SSL), login and sender `mail@checkermint.ch` (mailbox created by the maintainer 2026-11-19). Outbound 465/587 not blocked by UpCloud. SPF `redirect=spf-permissive.mail.hostpoint.ch`, DKIM (three keys, selectors `20261121-{rsa1024,rsa2048,ed25519}-2051a403`) and DMARC `p=quarantine` enabled by the maintainer at Hostpoint 2026-11-21; sender policy "only with the mailbox's own user" fits (login, `DEFAULT_FROM_EMAIL` and `SERVER_EMAIL` are all `mail@checkermint.ch`) |
 | DNS | Hostpoint; only apex, `www`, `sim` and `git` of checkermint.ch are changed (#2, GearsBot brief, Forgejo 2026-11-29); `sim` and `git` are only added. Apex and `www` point to the server (A and AAAA) since 2026-11-20; `sim` (A and AAAA, GearsBot simulator) added by the maintainer 2026-11-21; `git` (A and AAAA, Forgejo of `kreuzlin/checkermint-git`) added by the maintainer 2026-11-29; MX records unchanged |
 | GearsBot | pinned upstream commit `c0549600a26f` (`sim/gears/UPSTREAM`), set 2026-11-21; monthly update PRs by the workflow "GearsBot update" (ADR 0020) |
-| CI | GitHub Actions: on pull requests lint + tests and, in parallel, an image build (no push) with a Trivy scan that fails on fixable HIGH/CRITICAL vulnerabilities and on secrets (#166, ADR 0024); on `main` only the `linux/amd64` image build and push to `ghcr.io/kreuzlin/checkermint` (`latest`, `sha-<commit>`), no second test run (#118, #119); runs on `main` are queued, never cancelled. Weekly Trivy scan of the live `latest` app and simulator images and of `caddy:2.11` (workflow "Trivy", Mondays 05:17 UTC); the simulator image is gated in `sim.yml` too, and the job "Caddy config" validates `deploy/Caddyfile` (#168); exceptions only in `.trivyignore.yaml` with the maintainer's OK |
+| CI | GitHub Actions: on pull requests lint + tests and, in parallel, an image build (no push) with a Trivy scan that fails on fixable HIGH/CRITICAL vulnerabilities and on secrets (#166, ADR 0024); on `main` only the `linux/amd64` image build and push to `ghcr.io/kreuzlin/checkermint` (`latest`, `sha-<commit>`), no second test run (#118, #119); runs on `main` are queued, never cancelled. Weekly Trivy scan of the live `latest` app and simulator images and of `caddy:2.11` (workflow "Trivy", Mondays 05:17 UTC); the simulator image is gated in `sim.yml` too, and the job "Caddy config" validates `deploy/Caddyfile` (#168); exceptions only in `.trivyignore.yaml` with the maintainer's OK. First manual run after the deploy (2026-12-08): app and simulator images green; `caddy:2.11` red with 7 fixable HIGH findings in Alpine packages (busybox, OpenSSL), not in the Caddy binary; risk assessed as low (Caddy does not use OpenSSL, BusyBox `httpd` does not run). Maintainer's decision: wait for the rebuilt official image, no exception and no own image (#170) |
 | GitHub | Squash merge only (PR title/body), auto-merge, head branches deleted; ruleset "protect main" active (PR, CI checks, branch up to date with `main` since #119, no force push/deletion); labels `ops`, `content`, `bug`, `enhancement` |
 
 Runbook: [`deployment.md`](deployment.md). Architecture:
@@ -652,18 +652,21 @@ Overview: `gh issue list`. At the time of writing:
 
 | # | Topic | Who |
 |---|---|---|
-| – | none (#168 closed by this PR) | – |
+| #170 | `caddy:2.11` red in the weekly Trivy scan (7 HIGH in Alpine packages); waiting for the rebuilt official image. If the scan on Monday 2026-12-14 is still red, Claude proposes an own Caddy image with `apk upgrade` (like the simulator), which needs the maintainer's OK | Claude (check), maintainer (OK) |
 
 ## Next steps
 
-1. The go-live checklist (deployment.md, section 9) until the
+1. #170: check the scheduled Trivy run on Monday 2026-12-14; if `caddy:2.11`
+   is green, the next normal deploy pulls the rebuilt image, then close the
+   issue; if still red, propose an own Caddy image (needs OK).
+2. The go-live checklist (deployment.md, section 9) until the
    maintainer declares the app productive.
-2. Maintainer: manual test of the live update (the phone upload itself
+3. Maintainer: manual test of the live update (the phone upload itself
    works since 2026-11-21, [`manual-testing.md`](manual-testing.md)).
-3. GearsBot: device test on the club's devices; coaches review the
+4. GearsBot: device test on the club's devices; coaches review the
    published challenges and add hints
    ([`gearsbot-coaches.md`](gearsbot-coaches.md)).
-4. Libraries agreed: `markdown` + `nh3` (sanitised Markdown), `segno` (QR
+5. Libraries agreed: `markdown` + `nh3` (sanitised Markdown), `segno` (QR
    codes, added with #28), htmx served as a local static file, `robohash` (avatars),
    `pygments` (code highlighting, added with #23), `pillow` +
    `pillow-heif` (image processing incl. HEIC, explicit since #24).
