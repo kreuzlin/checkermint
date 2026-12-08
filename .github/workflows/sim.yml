@@ -89,6 +89,20 @@ jobs:
           curl -sI http://localhost:8081/ | grep -i "^x-robots-tag: noindex, nofollow"
           ! curl -s "http://localhost:8081/v/$version/js/worlds/extra/challenges_basic.js" | grep -q "aposteriori.com.sg"
 
+      # Same gate as the app image (ci.yml, ADR 0024), before anything is
+      # pushed. Pinned to the full commit SHA, never a tag (CVE-2026-33634).
+      - name: Scan image with Trivy
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.70.0
+          image-ref: ${{ fromJSON(steps.meta.outputs.json).tags[0] }}
+          scanners: vuln,secret
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          trivyignores: .trivyignore.yaml
+          exit-code: "1"
+          format: table
+
       - name: Log in to GHCR
         if: env.PUSH == 'true'
         uses: docker/login-action@v4

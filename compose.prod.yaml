@@ -37,7 +37,9 @@ services:
       - "8000"
 
   caddy:
-    image: caddy:2.10
+    # Minor line pinned; deploy.sh pulls the newest 2.11.x. Scanned weekly by
+    # the Trivy workflow (ADR 0024).
+    image: caddy:2.11
     restart: unless-stopped
     ports:
       - "80:80"

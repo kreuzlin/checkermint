@@ -27,8 +27,11 @@ code; workflows pinned to a safe commit SHA did not.
   found in the image. Because the job is already a required check and the
   branch must be up to date with `main`, nothing with such a finding is
   merged, and no ruleset change is needed.
+- **Simulator image:** `sim.yml` runs the same gate before it pushes
+  (since #168).
 - **Weekly:** `.github/workflows/trivy.yml` scans the `latest` app and
-  simulator images in GHCR (Mondays 05:17 UTC, also runnable by hand). A
+  simulator images in GHCR and the public `caddy` image of
+  `compose.prod.yaml`, which terminates TLS for every site (since #168) (Mondays 05:17 UTC, also runnable by hand). A
   failed run notifies the maintainer; the fix is a rebuild with updated
   packages, usually a PR that bumps a dependency or simply rebuilds on a
   newer base image.
@@ -65,4 +68,8 @@ code; workflows pinned to a safe commit SHA did not.
   requests until a fixed package is available or an exception is agreed.
   `ignore-unfixed` keeps this rare: a finding only blocks once a fix exists,
   and then a rebuild usually picks it up.
-- The simulator image is only scanned weekly, not on its pull requests.
+- The first weekly run found the simulator image and the main Caddy on
+  `caddy:2.10` (Caddy 2.10.2) with many fixable findings, among them
+  CRITICAL ones in the Caddy binary. Both moved to `caddy:2.11` (#168); a
+  CI job validates `deploy/Caddyfile` with the Caddy version of
+  `compose.prod.yaml`, so such an upgrade is checked before it lands.

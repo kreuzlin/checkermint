@@ -1,7 +1,8 @@
 # Weekly Trivy scan of the images that run on the server (ADR 0024): the
-# `latest` app image and the `latest` simulator image from GHCR. Pull
-# requests already scan the app image before it is merged; this run catches
-# vulnerabilities that are found later in images that are already live. A
+# `latest` app and simulator images from GHCR and the public Caddy image
+# that terminates TLS for every site. Pull requests already scan our own
+# images before they are merged; this run catches vulnerabilities that are
+# found later in images that are already live. A
 # failed run is the signal: GitHub notifies the maintainer, and the fix is a
 # rebuild with updated packages (or a documented exception in
 # .trivyignore.yaml).
@@ -30,8 +31,10 @@ jobs:
       fail-fast: false
       matrix:
         image:
-          - checkermint
-          - checkermint-sim
+          - ghcr.io/kreuzlin/checkermint:latest
+          - ghcr.io/kreuzlin/checkermint-sim:latest
+          # Same tag as compose.prod.yaml; keep both in step.
+          - caddy:2.11
 
     steps:
       # For .trivyignore.yaml.
@@ -45,14 +48,14 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Pull the live image
-        run: docker pull "ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}:latest"
+        run: docker pull "${{ matrix.image }}"
 
       # Same settings as in ci.yml; pinned to the full commit SHA (ADR 0024).
       - name: Scan image with Trivy
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           version: v0.70.0
-          image-ref: ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}:latest
+          image-ref: ${{ matrix.image }}
           scanners: vuln,secret
           severity: HIGH,CRITICAL
           ignore-unfixed: true

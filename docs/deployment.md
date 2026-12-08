@@ -12,7 +12,7 @@ examples: `<server-ip>`, `<domain>`.
   scripts; the app itself comes as an image from GHCR.
 - `.env` in `/srv/checkermint` holds all secrets (mode `600`, never
   committed).
-- Containers: `db` (PostgreSQL 18), `web` (Gunicorn), `caddy` (HTTPS),
+- Containers: `db` (PostgreSQL 18), `web` (Gunicorn), `caddy` (HTTPS, `caddy:2.11`),
   `sim` (GearsBot simulator, static files, ADR 0019).
 
 ## 1. Server setup (once)

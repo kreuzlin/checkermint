@@ -10,7 +10,7 @@ Next project, approved by the maintainer 2026-11-21:
 [`GEARSBOT_BRIEF.md`](GEARSBOT_BRIEF.md) (GearsBot simulator; see
 "GearsBot" below).
 
-_Last updated: 2026-12-08 (PR "Scan the images with Trivy")_
+_Last updated: 2026-12-08 (PR "Upgrade Caddy to 2.11 and scan the simulator image")_
 
 ## Live
 
@@ -50,7 +50,7 @@ _Last updated: 2026-12-08 (PR "Scan the images with Trivy")_
 | Mail | Hostpoint SMTP `asmtp.mail.hostpoint.ch:465` (SSL), login and sender `mail@checkermint.ch` (mailbox created by the maintainer 2026-11-19). Outbound 465/587 not blocked by UpCloud. SPF `redirect=spf-permissive.mail.hostpoint.ch`, DKIM (three keys, selectors `20261121-{rsa1024,rsa2048,ed25519}-2051a403`) and DMARC `p=quarantine` enabled by the maintainer at Hostpoint 2026-11-21; sender policy "only with the mailbox's own user" fits (login, `DEFAULT_FROM_EMAIL` and `SERVER_EMAIL` are all `mail@checkermint.ch`) |
 | DNS | Hostpoint; only apex, `www`, `sim` and `git` of checkermint.ch are changed (#2, GearsBot brief, Forgejo 2026-11-29); `sim` and `git` are only added. Apex and `www` point to the server (A and AAAA) since 2026-11-20; `sim` (A and AAAA, GearsBot simulator) added by the maintainer 2026-11-21; `git` (A and AAAA, Forgejo of `kreuzlin/checkermint-git`) added by the maintainer 2026-11-29; MX records unchanged |
 | GearsBot | pinned upstream commit `c0549600a26f` (`sim/gears/UPSTREAM`), set 2026-11-21; monthly update PRs by the workflow "GearsBot update" (ADR 0020) |
-| CI | GitHub Actions: on pull requests lint + tests and, in parallel, an image build (no push) with a Trivy scan that fails on fixable HIGH/CRITICAL vulnerabilities and on secrets (#166, ADR 0024); on `main` only the `linux/amd64` image build and push to `ghcr.io/kreuzlin/checkermint` (`latest`, `sha-<commit>`), no second test run (#118, #119); runs on `main` are queued, never cancelled. Weekly Trivy scan of the live `latest` app and simulator images (workflow "Trivy", Mondays 05:17 UTC); exceptions only in `.trivyignore.yaml` with the maintainer's OK |
+| CI | GitHub Actions: on pull requests lint + tests and, in parallel, an image build (no push) with a Trivy scan that fails on fixable HIGH/CRITICAL vulnerabilities and on secrets (#166, ADR 0024); on `main` only the `linux/amd64` image build and push to `ghcr.io/kreuzlin/checkermint` (`latest`, `sha-<commit>`), no second test run (#118, #119); runs on `main` are queued, never cancelled. Weekly Trivy scan of the live `latest` app and simulator images and of `caddy:2.11` (workflow "Trivy", Mondays 05:17 UTC); the simulator image is gated in `sim.yml` too, and the job "Caddy config" validates `deploy/Caddyfile` (#168); exceptions only in `.trivyignore.yaml` with the maintainer's OK |
 | GitHub | Squash merge only (PR title/body), auto-merge, head branches deleted; ruleset "protect main" active (PR, CI checks, branch up to date with `main` since #119, no force push/deletion); labels `ops`, `content`, `bug`, `enhancement` |
 
 Runbook: [`deployment.md`](deployment.md). Architecture:
@@ -652,7 +652,7 @@ Overview: `gh issue list`. At the time of writing:
 
 | # | Topic | Who |
 |---|---|---|
-| – | none (#166 closed by this PR) | – |
+| – | none (#168 closed by this PR) | – |
 
 ## Next steps
 
