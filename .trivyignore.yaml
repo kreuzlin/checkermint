@@ -1,0 +1,16 @@
+# Exceptions for the Trivy scans (ADR 0024). Used by .github/workflows/ci.yml
+# (pull requests) and .github/workflows/trivy.yml (weekly scan).
+#
+# An exception weakens a required check, so it needs the maintainer's OK
+# (CLAUDE.md). Every entry names the reason and expires: after
+# `expired_at`, Trivy reports the finding again. Example:
+#
+# vulnerabilities:
+#   - id: CVE-2026-12345
+#     statement: >-
+#       Only in libfoo's TLS client, which the app never uses. No fixed
+#       Debian package yet in python:3.14-slim. Agreed by the maintainer on
+#       2026-12-08.
+#     expired_at: 2027-01-31
+
+vulnerabilities: []

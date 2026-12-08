@@ -140,8 +140,8 @@ Rationale lives in `docs/decisions/`. To deviate, write a new ADR first.
       secret variables in `.env.example`, anything that needs manual steps
       on the server (`.env`, cron, packages);
     - **CI changes that weaken or remove checks** (e.g. dropping a test or
-      lint step, removing a required job, `continue-on-error`). Other CI
-      changes need no OK.
+      lint step, removing a required job, `continue-on-error`, a new entry
+      in `.trivyignore.yaml`). Other CI changes need no OK.
     - When in doubt whether a PR falls under these cases, ask.
   - If the PR is already merged, say so and skip the merge command.
 - **Deploying** (after Claude's own merge, if the PR changes the app):
@@ -163,6 +163,12 @@ Rationale lives in `docs/decisions/`. To deviate, write a new ADR first.
   `.env` or the crontab, installing packages, restarting containers.
   Exception: the normal deployment after a merged PR (above). An OK covers
   only the task it was given for.
+- **Trivy findings** (ADR 0024): if the image scan fails, first try to fix
+  it (update the dependency in `uv.lock`, or rebuild on a newer base
+  image). Only if no fix is possible, propose an entry in
+  `.trivyignore.yaml` with reason and expiry date and ask for the OK.
+  `aquasecurity/trivy-action` stays pinned to a full commit SHA, never a
+  tag.
 - **Do not pipe `gh` or `git` output** through `tail`, `head`, `grep` or
   similar, and do not hide their stderr: errors and hints must stay
   visible.

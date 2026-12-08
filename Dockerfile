@@ -3,6 +3,18 @@
 
 FROM python:3.14-slim
 
+# Security updates for the Debian packages of the base image, which often
+# lag behind Debian (ADR 0024). CI passes the current date, so this layer is
+# rebuilt once a day; local builds keep the default and stay cached.
+# pip is removed: the app installs with uv, and pip's vendored libraries
+# (urllib3, msgpack, setuptools' pkg_resources) only add findings.
+ARG OS_UPDATES_DATE=local
+RUN echo "OS updates: ${OS_UPDATES_DATE}" \
+    && apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/* \
+    && python -m pip uninstall -y pip
+
 # uv binary, pinned to the version used locally.
 COPY --from=ghcr.io/astral-sh/uv:0.13.8 /uv /uvx /bin/
 
