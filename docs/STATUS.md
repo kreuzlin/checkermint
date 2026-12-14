@@ -10,7 +10,7 @@ Next project, approved by the maintainer 2026-11-21:
 [`GEARSBOT_BRIEF.md`](GEARSBOT_BRIEF.md) (GearsBot simulator; see
 "GearsBot" below).
 
-_Last updated: 2026-12-08 (PR "Record the Caddy 2.11 deploy and the Trivy result")_
+_Last updated: 2026-12-14 (PR "Update Django to 5.2.20")_
 
 ## Live
 
@@ -652,6 +652,7 @@ Overview: `gh issue list`. At the time of writing:
 
 | # | Topic | Who |
 |---|---|---|
+| #172 | Django 5.2.19 → 5.2.20 (CVE-2026-132092 CRITICAL, CVE-2026-124827 HIGH) and glibc deb13u6, found by the Trivy scan of the live image on 2026-12-14; fixed in `uv.lock` by this PR, **deploy pending** | Claude Code (deploy) |
 | #170 | `caddy:2.11` red in the weekly Trivy scan (7 HIGH in Alpine packages); waiting for the rebuilt official image. If the scan on Monday 2026-12-14 is still red, Claude proposes an own Caddy image with `apk upgrade` (like the simulator), which needs the maintainer's OK | Claude (check), maintainer (OK) |
 
 ## Next steps
