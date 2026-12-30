@@ -31,3 +31,8 @@ docker-compose.override.yml
 
 # Server-specific Caddy snippets (see deploy/caddy.d/README.md)
 /deploy/caddy.d/*.caddy
+
+# Deploy state on the server (scripts/deploy.sh)
+/.deploy-previous
+/.deploy-failed
+/.deploy-previous.refs

@@ -10,10 +10,16 @@ Next project, approved by the maintainer 2026-11-21:
 [`GEARSBOT_BRIEF.md`](GEARSBOT_BRIEF.md) (GearsBot simulator; see
 "GearsBot" below).
 
-_Last updated: 2026-12-30 (PR "Remove the volume of the throwaway database after a restore test")_
+_Last updated: 2026-12-30 (PR "Roll back failed deploys and merge small Dependabot updates without asking")_
 
 ## Live
 
+- **Deploys roll back by themselves** since 2026-12-30: `scripts/deploy.sh`
+  checks the site after the deploy and starts the previous images again if
+  it fails; `scripts/deploy.sh --rollback` goes back by request
+  (docs/deployment.md section 4). **Small dependency updates** from
+  Dependabot (new `.github/dependabot.yml`, 3-day cooldown) are merged
+  without asking and installed with it, then checked (CLAUDE.md).
 - **https://checkermint.ch** – deployed since 2026-11-20, **not productive
   yet** (no real participants or data; the maintainer declares it
   productive). Apex

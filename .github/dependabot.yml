@@ -1,0 +1,70 @@
+# Dependabot opens pull requests for new versions. Small updates (patch and
+# minor versions of the same major, only the files that belong to them, all
+# checks green) are merged without asking and installed with
+# scripts/deploy.sh; everything else waits for the maintainer (CLAUDE.md,
+# "Dependency updates"). A new version is proposed only 3 days after its
+# release (cooldown); security updates do not wait.
+
+version: 2
+
+updates:
+  # Python packages (pyproject.toml, uv.lock). Minor and patch updates come
+  # as one weekly PR.
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: Europe/Zurich
+    cooldown:
+      default-days: 3
+    groups:
+      python:
+        update-types: [minor, patch]
+    ignore:
+      # Django stays on the 5.2 LTS (CLAUDE.md).
+      - dependency-name: django
+        update-types: [version-update:semver-major, version-update:semver-minor]
+
+  # GitHub Actions used in .github/workflows/.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: Europe/Zurich
+    cooldown:
+      default-days: 3
+    groups:
+      actions:
+        patterns: ["*"]
+
+  # Base images in the Dockerfiles (python, uv; GearsBot: python, caddy).
+  - package-ecosystem: docker
+    directories: ["/", "/sim/gears"]
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: Europe/Zurich
+    cooldown:
+      default-days: 3
+    ignore:
+      # A new Python minor version only together with a Django release that
+      # supports it; patch releases arrive through the rebuild of the
+      # 3.x-slim tag.
+      - dependency-name: python
+        update-types: [version-update:semver-major, version-update:semver-minor]
+
+  # Images in compose.yaml and compose.prod.yaml (postgres, caddy).
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: Europe/Zurich
+    cooldown:
+      default-days: 3
+    ignore:
+      # A PostgreSQL major upgrade needs a dump and restore.
+      - dependency-name: postgres
+        update-types: [version-update:semver-major]
