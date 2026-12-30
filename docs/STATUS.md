@@ -10,7 +10,7 @@ Next project, approved by the maintainer 2026-11-21:
 [`GEARSBOT_BRIEF.md`](GEARSBOT_BRIEF.md) (GearsBot simulator; see
 "GearsBot" below).
 
-_Last updated: 2026-12-30 (PR "Roll back failed deploys and merge small Dependabot updates without asking")_
+_Last updated: 2026-12-30 (PR "Record the rollback tests of deploy.sh")_
 
 ## Live
 
@@ -20,6 +20,12 @@ _Last updated: 2026-12-30 (PR "Roll back failed deploys and merge small Dependab
   (docs/deployment.md section 4). **Small dependency updates** from
   Dependabot (new `.github/dependabot.yml`, 3-day cooldown) are merged
   without asking and installed with it, then checked (CLAUDE.md).
+  Tested on 2026-12-30: a deliberately broken image was rolled back by
+  itself (site away 75 s), `--rollback` went back to the previous commit.
+  Deployed: `main` of 2026-12-30 with the new `deploy.sh`.
+  It brought Django 5.2.20 (#173) to the server. The first small update,
+  `astral-sh/setup-uv` 10.4.2 (#178), was merged and installed that way on
+  2026-12-30 (site away about 1 s).
 - **https://checkermint.ch** – deployed since 2026-11-20, **not productive
   yet** (no real participants or data; the maintainer declares it
   productive). Apex

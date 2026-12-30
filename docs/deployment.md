@@ -235,7 +235,11 @@ cat .deploy-failed                 # the broken image
 docker rmi ghcr.io/kreuzlin/checkermint:rollback-test
 ```
 
-The site is away for up to about 60 s during the test (failed check).
+The site is away for up to about 90 s during the test (the failed check
+and the rollback). Done on 2026-12-30: site away 75 s, then the previous
+commit again; the normal deploy afterwards 1 s. `scripts/deploy.sh
+--rollback` was tested the same day after a normal deploy: back to the
+previous commit in 6 s, the site away about 1 s; forward again in 8 s.
 
 ### Small dependency updates
 
