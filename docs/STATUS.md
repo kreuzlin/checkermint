@@ -10,7 +10,7 @@ Next project, approved by the maintainer 2026-11-21:
 [`GEARSBOT_BRIEF.md`](GEARSBOT_BRIEF.md) (GearsBot simulator; see
 "GearsBot" below).
 
-_Last updated: 2026-12-30 (PR "Reboot automatically at 05:00 after updates")_
+_Last updated: 2026-12-30 (PR "Limit the restore test and leave out sessions")_
 
 ## Live
 
@@ -45,7 +45,7 @@ _Last updated: 2026-12-30 (PR "Reboot automatically at 05:00 after updates")_
 | App | `/srv/checkermint` (git checkout), `compose.prod.yaml`: `db` (PostgreSQL 18), `web` (GHCR image, Gunicorn), `caddy` (HTTPS), `sim` (GearsBot, own GHCR image, since #142) |
 | Secrets | `/srv/checkermint/.env` on the server only |
 | Deploy | `scripts/deploy.sh` on the server after CI has pushed the image for the merged commit |
-| Backups | cron 02:00 `scripts/backup.sh`: database dump (14 days) and `media.tar` (latest only) in `backups/` (ADR 0017); restore test `scripts/test-restore.sh`; first nightly run 2026-11-21 02:00 OK (dump and `media.tar`); UpCloud backup daily at 02:15 (set by the maintainer 2026-11-20, after the dump); must include the `media` volume (ADR 0009) |
+| Backups | cron 02:00 `scripts/backup.sh`: database dump (14 days) and `media.tar` (latest only) in `backups/` (ADR 0017); restore test `scripts/test-restore.sh` (throwaway database limited to 256 MB, no network, `django_session` left out; passed 2026-12-30: 25 tables, 30 files, about 5 s; a truncated dump, a dump with one row less and a `media.tar` with one file less were all reported); first nightly run 2026-11-21 02:00 OK (dump and `media.tar`); UpCloud backup daily at 02:15 (set by the maintainer 2026-11-20, after the dump); must include the `media` volume (ADR 0009) |
 | Cron | `deploy`'s crontab: `0 2 * * * cd /srv/checkermint && scripts/backup.sh` (switched from `backup-db.sh` after #107, 2026-11-20) |
 | Mail | Hostpoint SMTP `asmtp.mail.hostpoint.ch:465` (SSL), login and sender `mail@checkermint.ch` (mailbox created by the maintainer 2026-11-19). Outbound 465/587 not blocked by UpCloud. SPF `redirect=spf-permissive.mail.hostpoint.ch`, DKIM (three keys, selectors `20261121-{rsa1024,rsa2048,ed25519}-2051a403`) and DMARC `p=quarantine` enabled by the maintainer at Hostpoint 2026-11-21; sender policy "only with the mailbox's own user" fits (login, `DEFAULT_FROM_EMAIL` and `SERVER_EMAIL` are all `mail@checkermint.ch`) |
 | DNS | Hostpoint; only apex, `www`, `sim` and `git` of checkermint.ch are changed (#2, GearsBot brief, Forgejo 2026-11-29); `sim` and `git` are only added. Apex and `www` point to the server (A and AAAA) since 2026-11-20; `sim` (A and AAAA, GearsBot simulator) added by the maintainer 2026-11-21; `git` (A and AAAA, Forgejo of `kreuzlin/checkermint-git`) added by the maintainer 2026-11-29; MX records unchanged |
