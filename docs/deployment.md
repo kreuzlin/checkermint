@@ -294,9 +294,14 @@ with `apt-config dump | grep Automatic-Reboot`, a scheduled reboot with
 scripts/backup.sh && scripts/test-restore.sh
 ```
 
-It restores the latest dump into a throwaway PostgreSQL container and
-extracts `media.tar` into a temporary directory, then compares rows per
-table and the SHA-256 sum of every file with the running site. The last
+It restores the latest dump into a throwaway PostgreSQL container (no
+network, at most 256 MB of memory) and extracts `media.tar` into a
+temporary directory, then compares rows per table and the SHA-256 sum of
+every file with the running site. `django_session` is left out: a visit can
+start a session. A dump and a `media.tar` can be given as arguments
+(`scripts/test-restore.sh <dump> <media.tar>`). The container and the
+temporary files are removed in every case, also after an error, Ctrl-C or
+a lost connection. The last
 lines must read `Database matches the live site: yes` and
 `Media matches the live site: yes` (exit code 0); differences are printed
 above them. Run it after changes to the backup and before the go-live.
