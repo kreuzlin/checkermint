@@ -10,7 +10,7 @@ Next project, approved by the maintainer 2026-11-21:
 [`GEARSBOT_BRIEF.md`](GEARSBOT_BRIEF.md) (GearsBot simulator; see
 "GearsBot" below).
 
-_Last updated: 2026-12-30 (PR "Limit the restore test and leave out sessions")_
+_Last updated: 2026-12-30 (PR "Remove the volume of the throwaway database after a restore test")_
 
 ## Live
 

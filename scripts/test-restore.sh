@@ -5,8 +5,8 @@
 # containers and compares it with the running site. Changes nothing on the
 # live database or the media volume. Run right after scripts/backup.sh –
 # anything changed on the site in between shows up as a difference.
-# The throwaway PostgreSQL has no network and at most 256 MB of memory. It
-# and the temporary files are removed in every case, also after an error,
+# The throwaway PostgreSQL has no network and at most 256 MB of memory. It,
+# its volume and the temporary files are removed in every case, also after an error,
 # Ctrl-C or a lost connection; leftovers of an earlier run that was killed
 # are removed at the start.
 # APP_DIR overrides the checkout directory (default: the script's parent).
@@ -29,7 +29,8 @@ media=${2:-backups/media.tar}
 exec 9< backups
 flock -n 9 || { echo "Another restore test is running" >&2; exit 1; }
 leftovers() {
-    docker ps -aq --filter label=checkermint-restore-test | xargs -r docker rm -f > /dev/null
+    docker ps -aq --filter label=checkermint-restore-test | xargs -r docker rm -f -v > /dev/null
+    docker volume ls -q --filter label=checkermint-restore-test | xargs -r docker volume rm > /dev/null
     rm -rf /tmp/checkermint-restore-test.*/
 }
 leftovers
@@ -48,7 +49,10 @@ COUNT_SQL="SELECT table_name || ' ' || (xpath('/row/c/text()',
   AND table_name NOT IN (${skip%,}) ORDER BY 1"
 
 echo "Database: restoring $dump into a temporary PostgreSQL container"
+# The data directory is a labelled volume of its own, so that it is removed too.
+docker volume create --label checkermint-restore-test "$name" > /dev/null
 docker run -d --name "$name" --label checkermint-restore-test --network none \
+    --mount "type=volume,source=$name,target=/var/lib/postgresql" \
     --memory 256m --memory-swap 256m -e POSTGRES_PASSWORD=restore-test \
     postgres:18 >/dev/null
 # The image starts a temporary server to initialise, then the real one.
