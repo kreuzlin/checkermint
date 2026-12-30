@@ -10,7 +10,7 @@ Next project, approved by the maintainer 2026-11-21:
 [`GEARSBOT_BRIEF.md`](GEARSBOT_BRIEF.md) (GearsBot simulator; see
 "GearsBot" below).
 
-_Last updated: 2026-12-14 (PR "Update Django to 5.2.20")_
+_Last updated: 2026-12-30 (PR "Reboot automatically at 05:00 after updates")_
 
 ## Live
 
@@ -38,7 +38,7 @@ _Last updated: 2026-12-14 (PR "Update Django to 5.2.20")_
 
 | What | Where |
 |---|---|
-| Server | UpCloud `de-fra1` (Frankfurt), `85.9.202.23` / `2a04:3542:1000:910:9010:e8ff:fe50:74f8`, Ubuntu 26.04.1, 2 cores / 2 GB / 30 GB, 2 GB swap, time zone Europe/Zurich, `ufw` (22, 80, 443 tcp/udp), unattended upgrades. Set up 2026-11-20 by Claude (deployment.md, section 1) |
+| Server | UpCloud `de-fra1` (Frankfurt), `85.9.202.23` / `2a04:3542:1000:910:9010:e8ff:fe50:74f8`, Ubuntu 26.04.1, 2 cores / 2 GB / 30 GB, 2 GB swap, time zone Europe/Zurich, `ufw` (22, 80, 443 tcp/udp), unattended upgrades with an automatic reboot at 05:00 when an update needs one (`/etc/apt/apt.conf.d/52unattended-upgrades-local`, set 2026-12-30 by the maintainer's decision, as on vrobot; deployment.md section 5). Set up 2026-11-20 by Claude (deployment.md, section 1) |
 | Access | `ssh deploy@85.9.202.23` (key only, root login and passwords disabled, passwordless sudo, member of `docker`) |
 | Forgejo | Separate project `kreuzlin/checkermint-git` in `/srv/checkermint-git` (ADR 0023), Forgejo 15 LTS, memory limit 512 MB, own nightly backup at 01:30 (cron of `deploy`). Caddy block `{$GIT_ADDRESS}` → `forgejo:3000` over the external network `forgejo-proxy` (`172.30.0.0/24`, created 2026-11-29; only `caddy` joins it); `GIT_ADDRESS=git.checkermint.ch` in `.env` (set 2026-11-29). Live since 2026-11-29: Let's Encrypt certificate for `git.checkermint.ch` via Caddy, `http` → `https`, `robots.txt` and `X-Robots-Tag` from the block, nothing visible without sign-in. State and runbook in that repository's `docs/STATUS.md` |
 | Docker | Docker Engine 29.10 with Compose 5.8 from Docker's apt repository; `/etc/docker/daemon.json` limits container logs to 5 × 10 MB = 50 MB per container (maintainer's decision 2026-11-20, #97); logs also go when a container is recreated |

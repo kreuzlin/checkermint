@@ -25,6 +25,13 @@ apt update && apt upgrade -y
 apt install -y ufw unattended-upgrades git ca-certificates curl
 # reboot if /var/run/reboot-required exists
 
+# Reboot automatically at 05:00 when an update requires it (kernel, libc),
+# as on the vrobot server
+cat > /etc/apt/apt.conf.d/52unattended-upgrades-local <<'EOF'
+Unattended-Upgrade::Automatic-Reboot "true";
+Unattended-Upgrade::Automatic-Reboot-Time "05:00";
+EOF
+
 # Time zone (cron times below are Swiss time)
 timedatectl set-timezone Europe/Zurich
 
@@ -256,6 +263,17 @@ break new uploads. Before rolling back across a migration:
 Add project-specific jobs (e.g. deleting old form submissions) here and in
 `docs/STATUS.md`. After changing the time zone, `systemctl restart cron`.
 Schedule the UpCloud backup after the dump (ADR 0008).
+
+**Automatic reboot** (section 1): `unattended-upgrades` runs once a day
+(`apt-daily-upgrade.timer`, 06:00 plus up to 60 minutes). At the end of
+each of its runs, also one that installed nothing, it looks for
+`/var/run/reboot-required`; if the file exists, it schedules
+`shutdown -r 05:00`, so the reboot happens at the next 05:00, usually the
+following morning. That is after the Forgejo backup (01:30), the dump
+(02:00) and the UpCloud backup. Docker starts all containers again
+(`restart: unless-stopped`, Checkermint and Forgejo). Check the setting
+with `apt-config dump | grep Automatic-Reboot`, a scheduled reboot with
+`shutdown --show`.
 
 ## 6. Backups and restore
 
