@@ -10,7 +10,7 @@ Next project, approved by the maintainer 2026-11-21:
 [`GEARSBOT_BRIEF.md`](GEARSBOT_BRIEF.md) (GearsBot simulator; see
 "GearsBot" below).
 
-_Last updated: 2027-01-01 (PR "Keep the code of the site and the machine apart")_
+_Last updated: 2027-01-01 (PR "Record the move of the server")_
 
 ## Live
 
@@ -18,7 +18,9 @@ _Last updated: 2027-01-01 (PR "Keep the code of the site and the machine apart")
   docs/deployment.md): a merge goes live by itself within a minute after CI; the
   files that run the site and Forgejo are in `server/` and come to the server only with
   `pam deploy checkermint`, approved by the maintainer. There is no checkout on the
-  server any more. Older entries below that name `scripts/…`, `/srv/checkermint` or
+  server any more. Moved and checked on 2027-01-01: backups and restore tests of both
+  applications, sign-in, push and clone in Forgejo, the simulator, the upload volume, the
+  way back. Older entries below that name `scripts/…`, `/srv/checkermint` or
   `deploy@` describe the setup before.
 - **Deploys roll back by themselves** since 2026-12-30: `scripts/deploy.sh`
   checks the site after the deploy and starts the previous images again if
