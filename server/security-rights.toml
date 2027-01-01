@@ -1,0 +1,39 @@
+# What Claude Code may do on checkermint, and what has to run there. security-rights compares the machine with this file
+# every night (kreuzlin/logo docs/security.md, "Rights"); the setup installs it as /etc/security-agent/rights.toml,
+# a file of root. More than this is a finding that Linard is told at once: change this file first, and only for
+# what he decided.
+user = "claude"
+groups = ["adm", "systemd-journal"]         # besides its own; they read the logs
+audit = ["access/access.sh", "audit"]       # the audit of this repository, from a copy of root
+# The fixed commands, one by one, as checkermint-run and never as root (sudo/commands).
+sudo = [
+    "claude ALL=(checkermint-run) NOPASSWD: /usr/local/bin/checkermint status",
+    "claude ALL=(checkermint-run) NOPASSWD: /usr/local/bin/checkermint update",
+    "claude ALL=(checkermint-run) NOPASSWD: /usr/local/bin/checkermint rollback",
+    "claude ALL=(checkermint-run) NOPASSWD: /usr/local/bin/checkermint restore-test",
+    "claude ALL=(checkermint-run) NOPASSWD: /usr/local/bin/checkermint logs web",
+    "claude ALL=(checkermint-run) NOPASSWD: /usr/local/bin/checkermint logs caddy",
+    "claude ALL=(checkermint-run) NOPASSWD: /usr/local/bin/checkermint logs sim",
+    "claude ALL=(checkermint-run) NOPASSWD: /usr/local/bin/checkermint logs db",
+    "claude ALL=(checkermint-run) NOPASSWD: /usr/local/bin/checkermint-git status",
+    "claude ALL=(checkermint-run) NOPASSWD: /usr/local/bin/checkermint-git restore-test",
+    "claude ALL=(checkermint-run) NOPASSWD: /usr/local/bin/checkermint-git logs",
+]
+ca = "SHA256:x4fUsJucWDdMeIo2bldKGv0OT2hHOoO1e+Yb9CRfvJk"   # petrus; kreuzlin/petrus docs/pam.md
+running = [
+    "ssh.socket", "ufw.service", "chrony.service", "cron.service", "docker.service",
+    "unattended-upgrades.service", "apt-daily.timer", "apt-daily-upgrade.timer",
+    "security-agent.timer", "security-rights.timer",
+]
+
+[members]                       # of groups that mean root, besides root itself
+sudo = ["linard"]
+docker = ["checkermint-run"]
+
+[principals]                    # for which a certificate of petrus opens an account
+root = ["pam-checkermint"]
+
+[keys]                          # an account with a shell that is not named here has none
+claude = ["SHA256:ay6sFKj4Gu0yT5aG9337nlhFVgnAAueuI0qyBLURF2Q"]
+linard = ["SHA256:JmFZ78HLfm5ZMV63MfcEMqbO7cgwWuHDSHc6D41EJVk"]
+deploy = ["SHA256:EasrtQq378lnrz1RmAi5JC2iec/KVhXXj4ezunI2HFI"]      # the key of the maintainer for new servers

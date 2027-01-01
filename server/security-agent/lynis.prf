@@ -1,0 +1,10 @@
+# Settings of Lynis, installed as /etc/security-agent/lynis.prf (kreuzlin/logo docs/security.md).
+# Nothing leaves the machine: no upload to the manufacturer, no licence, no question for a newer version.
+upload=no
+skip-upgrade-test=yes
+# The machines update themselves; Lynis must not run apt.
+refresh-repositories=no
+skip-plugins=yes
+quick=yes
+colors=no
+# No test is skipped here: what is accepted stands with its reason in kreuzlin/logo, server/security/accepted.toml.

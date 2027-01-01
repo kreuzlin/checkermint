@@ -1,0 +1,321 @@
+#!/usr/bin/python3 -I
+"""security-agent: what this machine has installed, and what Lynis says about it, for logo.
+
+Runs as root once a week (security-agent.timer) and after every deploy that changed it. It opens no port,
+sends nothing and looks nothing up: logo compares the lists with the known vulnerabilities
+(kreuzlin/logo docs/security.md). The result goes to /var/lib/security-agent/data and into the journal.
+
+The same file on every machine; the original is in kreuzlin/logo, server/security/agent/.
+
+usage: security-agent run      collect everything and run Lynis (root, by the service)
+       security-agent show     the last result, as lines for logo; the only thing a reader may need
+       security-agent lynis    the last report of Lynis, as Lynis wrote it
+"""
+import base64
+import glob
+import grp
+import json
+import mmap
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import zlib
+
+STATE = "/var/lib/security-agent"
+LYNIS = "/usr/local/lib/security-agent/lynis"
+GROUP_FILE = "/etc/security-agent/group"        # who may read the result
+CHUNK = 30000                                   # characters of one line; journald cuts at 48 KB
+GO_MAGIC = b"\xff Go buildinf:"
+# Programs no package brought, and programs of packages that no distribution looks after.
+PROGRAM_DIRS = ["/usr/local/bin", "/usr/local/sbin", "/usr/local/lib", "/usr/local/libexec", "/opt",
+                "/home/*/.local/bin", "/root/.local/bin"]
+SMALLEST_PROGRAM = 100_000                      # bytes; what is smaller is a script of ours
+DISTRIBUTIONS = {"Ubuntu", "Debian", "Debian Security", "UbuntuESM", "UbuntuESMApps", "Raspberry Pi Foundation"}
+
+
+def run(*command, timeout=300):
+    """The output of a program, or "" if it is missing or fails."""
+    try:
+        result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout,
+                                text=True, errors="replace", env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin",
+                                                                  "LC_ALL": "C.UTF-8", "HOME": "/root"})
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return result.stdout if result.returncode == 0 else ""
+
+
+# --- Packages
+
+def os_release():
+    values = {}
+    with open("/etc/os-release", encoding="utf-8") as file:
+        for line in file:
+            name, mark, value = line.strip().partition("=")
+            if mark:
+                values[name] = value.strip("\"'")
+    return {key: values.get(key, "") for key in ("ID", "VERSION_ID", "VERSION_CODENAME", "UBUNTU_CODENAME",
+                                                 "PRETTY_NAME")}
+
+
+def dpkg():
+    """[name, version, architecture, source, version of the source] of every installed package."""
+    form = "${db:Status-Status}\t${Package}\t${Version}\t${Architecture}\t${source:Package}\t${source:Version}\n"
+    lines = (line.split("\t") for line in run("dpkg-query", "-W", "-f", form).splitlines())
+    return [line[1:] for line in lines if line[0] == "installed"]
+
+
+def origins(names):
+    """({package: who publishes the installed version}, {package: [newer version, its publisher]})."""
+    publisher = {}
+    place = None
+    for line in run("apt-cache", "policy").splitlines():
+        if m := re.match(r"\s*-?\d+ (\S+ \S+ \S+) Packages$", line):
+            place = m[1]
+        elif place and (m := re.match(r"\s+release (.*)", line)):
+            fields = dict(part.split("=", 1) for part in m[1].split(",") if "=" in part)
+            publisher[place] = fields.get("o", "")
+            place = None
+    of, newer = {}, {}
+    for start in range(0, len(names), 500):
+        name = installed = candidate = version = None
+        versions = {}
+
+        def done():
+            if name is None:
+                return
+            places = versions.get(installed) or next((p for p in versions.values() if p), [])
+            of[name] = next((publisher.get(p, "") for p in places if publisher.get(p)), "")
+            if candidate not in (installed, "(none)"):
+                newer[name] = [candidate, next((publisher.get(p, "") for p in versions.get(candidate, [])), "")]
+        for line in run("apt-cache", "policy", *names[start:start + 500]).splitlines():
+            if m := re.match(r"(\S+):$", line):
+                done()
+                name, installed, candidate, version, versions = m[1].split(":")[0], None, None, None, {}
+            elif m := re.match(r"  Installed: (\S+)", line):
+                installed = m[1]
+            elif m := re.match(r"  Candidate: (\S+)", line):
+                candidate = m[1]
+            elif m := re.match(r" (?:\*\*\*|   ) (\S+) -?\d+", line):
+                version = m[1]
+                versions[version] = []
+            elif version and (m := re.match(r"\s+-?\d+ (\S+ \S+ \S+) Packages", line)):
+                versions[version].append(m[1])
+        done()
+    return of, newer
+
+
+# --- Programs: a Go program names every module it is made of
+
+def go_modules(path):
+    """{"main", "version", "release", "go", "modules"} of a Go program, or None."""
+    def text(data, at):
+        size = shift = 0
+        while True:
+            byte = data[at]
+            at += 1
+            size |= (byte & 127) << shift
+            if byte < 128:
+                return data[at:at + size], at + size
+            shift += 7
+    with open(path, "rb") as file:
+        if os.fstat(file.fileno()).st_size < 4096:
+            return None
+        with mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as data:
+            at = -1
+            while (at := data.find(GO_MAGIC, at + 1)) >= 0:
+                if at % 16 or not data[at + 15] & 2:    # bit 2: the texts follow at once (Go 1.18 and newer)
+                    continue
+                try:
+                    version, after = text(data, at + 32)
+                    info, _ = text(data, after)
+                except IndexError:
+                    continue
+                if version.startswith(b"go1"):
+                    return read_modules(version.decode("ascii", "replace"),
+                                        info[16:-16].decode("utf-8", "replace"))
+    return None
+
+
+def read_modules(go, info):
+    result = {"main": "", "version": "", "release": "", "go": go.split()[0], "modules": []}
+    for line in info.splitlines():
+        fields = line.split("\t")
+        if fields[0] == "path" and len(fields) >= 2:
+            result["path"] = fields[1]
+        elif fields[0] == "build" and (m := re.search(r"\bVersion=v?(\d+\.\d+\.\d+[\w.+-]*)", line)):
+            result["release"] = m[1]            # what the makers wrote in: -ldflags "-X ...Version=3.17.0"
+        elif fields[0] == "mod" and len(fields) >= 3:
+            result.update(main=fields[1], version=fields[2])
+        elif fields[0] == "dep" and len(fields) >= 3:
+            result["modules"].append(fields[1:3])
+        elif fields[0] == "=>" and len(fields) >= 3 and result["modules"]:
+            result["modules"][-1] = fields[1:3]     # replaced by another module
+    return result
+
+
+def is_program(path):
+    try:
+        info = os.lstat(path)
+        if not (info.st_mode & 0o170000 == 0o100000 and info.st_mode & 0o111 and info.st_size >= SMALLEST_PROGRAM):
+            return False
+        with open(path, "rb") as file:
+            return file.read(4) == b"\x7fELF"
+    except OSError:
+        return False
+
+
+def programs(foreign):
+    """Every program outside of the distribution: [{"path", "package", ...}]."""
+    owner = {}
+    for name in foreign:
+        for listing in glob.glob(f"/var/lib/dpkg/info/{glob.escape(name)}.list") + \
+                glob.glob(f"/var/lib/dpkg/info/{glob.escape(name)}:*.list"):
+            with open(listing, encoding="utf-8", errors="replace") as file:
+                for path in file.read().splitlines():
+                    owner[path] = name
+    paths = dict.fromkeys(path for path in owner if re.match(r"/(usr/)?(s?bin|lib|libexec|share)/|/opt/", path))
+    for pattern in PROGRAM_DIRS:
+        for top in glob.glob(pattern):
+            for folder, folders, files in os.walk(top):
+                folders[:] = [d for d in folders if d not in (".git", ".venv", "node_modules")]
+                for name in files:
+                    paths.setdefault(os.path.join(folder, name))
+    found = []
+    for path in paths:
+        if is_program(path):
+            entry = {"path": path, "package": owner.get(path, "")}
+            try:
+                modules = go_modules(path)
+            except (OSError, ValueError):
+                modules = None
+            # A library without Go is part of its package; a program of no package is named in any case.
+            if modules or not entry["package"]:
+                found.append({**entry, **({"go": modules} if modules else {})})
+    return found
+
+
+def snaps():
+    lines = run("snap", "list").splitlines()[1:]
+    return [line.split()[:2] for line in lines if len(line.split()) > 1]
+
+
+# --- Containers
+
+def images():
+    """The exact image of every running container of the Docker of root."""
+    if not shutil.which("docker"):
+        return []
+    found = []
+    for container in run("docker", "ps", "-q", "--no-trunc").split():
+        try:
+            one = json.loads(run("docker", "container", "inspect", container))[0]
+            image = json.loads(run("docker", "image", "inspect", one["Image"]) or "[{}]")[0]
+        except (ValueError, IndexError):
+            continue
+        found.append({"container": one["Name"].lstrip("/"), "ref": one["Config"]["Image"], "id": one["Image"],
+                      "digests": image.get("RepoDigests") or [], "created": image.get("Created", ""),
+                      "platform": f"{image.get('Os', '')}/{image.get('Architecture', '')}"})
+    return found
+
+
+# --- Lynis
+
+def lynis():
+    """Run Lynis and give back its index, warnings and suggestions; its own report stays beside it."""
+    report, log = f"{STATE}/lynis-report.dat", f"{STATE}/lynis.log"
+    for path in (report, log):
+        if os.path.exists(path):
+            os.unlink(path)
+    result = subprocess.run(
+        ["./lynis", "audit", "system", "--cronjob", "--quiet", "--profile", "/etc/security-agent/lynis.prf",
+         "--report-file", report, "--logfile", log], cwd=LYNIS, stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=3000, text=True, errors="replace",
+        env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C.UTF-8", "HOME": "/root"})
+    if not os.path.exists(report):
+        sys.exit(f"security-agent: Lynis made no report (exit {result.returncode}): {result.stdout[-500:]}")
+    with open(report, encoding="utf-8", errors="replace") as file:
+        return read_report(file.read())
+
+
+def read_report(text):
+    result = {"version": "", "index": None, "tests": 0, "finished": False, "warnings": [], "suggestions": []}
+    for line in text.splitlines():
+        name, mark, value = line.partition("=")
+        if name == "lynis_version":
+            result["version"] = value
+        elif name == "hardening_index" and value.isdigit():
+            result["index"] = int(value)
+        elif name == "lynis_tests_done" and value.isdigit():
+            result["tests"] = int(value)
+        elif name == "finish":
+            result["finished"] = value == "true"
+        elif name in ("warning[]", "suggestion[]") and mark:
+            fields = (value.split("|") + ["", "", ""])[:3]
+            result[name[:-2] + "s"].append([field if field != "-" else "" for field in fields])
+    return result
+
+
+# --- The result
+
+def encode(data):
+    """Lines for the journal: compressed, cut into pieces that arrive whole."""
+    packed = base64.b64encode(zlib.compress(json.dumps(data, separators=(",", ":")).encode(), 9)).decode()
+    parts = [packed[i:i + CHUNK] for i in range(0, len(packed), CHUNK)]
+    return [f"security-data v1 {data['machine']} {data['time']} {number}/{len(parts)} {part}"
+            for number, part in enumerate(parts, 1)]
+
+
+def collect():
+    packages = dpkg()
+    if not packages:
+        sys.exit("security-agent: dpkg names no package")
+    of, newer = origins(sorted({package[0] for package in packages}))
+    foreign = [p[0] for p in packages if of.get(p[0], "") not in DISTRIBUTIONS]
+    return {
+        "machine": os.uname().nodename.split(".")[0] if not os.path.exists("/etc/security-agent/name")
+        else open("/etc/security-agent/name", encoding="utf-8").read().strip(),
+        "time": int(time.time()), "os": os_release(), "kernel": os.uname().release,
+        "restart": os.path.exists("/run/reboot-required"),
+        "packages": [[*package, of.get(package[0], "")] for package in packages],
+        "newer": newer, "held": run("apt-mark", "showhold").split(),
+        "programs": programs(foreign), "snaps": snaps(), "images": images(), "lynis": lynis()}
+
+
+def write(name, text, group):
+    path = f"{STATE}/{name}"
+    with open(os.open(path + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o640), "w", encoding="utf-8") as file:
+        file.write(text)
+    os.chown(path + ".new", 0, group)
+    os.replace(path + ".new", path)
+
+
+def main():
+    what = sys.argv[1:] or [""]
+    if what == ["run"]:
+        os.umask(0o027)
+        with open(GROUP_FILE, encoding="utf-8") as file:
+            group = grp.getgrnam(file.read().strip()).gr_gid
+        data = collect()
+        lines = encode(data)
+        write("data", "\n".join(lines) + "\n", group)
+        os.chown(f"{STATE}/lynis-report.dat", 0, group)
+        os.chmod(f"{STATE}/lynis-report.dat", 0o640)
+        print("\n".join(lines), flush=True)
+        print(f"security-agent: {len(data['packages'])} packages, {len(data['programs'])} programs, "
+              f"{len(data['images'])} containers, Lynis {data['lynis']['version']} index {data['lynis']['index']}")
+    elif what in (["show"], ["lynis"]):
+        name = "data" if what == ["show"] else "lynis-report.dat"
+        try:
+            with open(f"{STATE}/{name}", encoding="utf-8", errors="replace") as file:
+                shutil.copyfileobj(file, sys.stdout)
+        except OSError as error:
+            sys.exit(f"security-agent: {error.strerror}: {STATE}/{name}")
+    else:
+        sys.exit("usage: " + __doc__.split("usage: ")[1].strip())
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,3 @@
+// Updates of Docker itself by unattended-upgrades too: its packages come from download.docker.com, which
+// Ubuntu's own list does not contain. The containers restart with it, the site is away for some seconds.
+Unattended-Upgrade::Allowed-Origins:: "Docker:${distro_codename}";

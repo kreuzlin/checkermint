@@ -1,0 +1,12 @@
+# Every night, before the weekly lists (01:15) and before minti fetches the results (kreuzlin/logo
+# docs/security.md, "Times").
+[Unit]
+Description=Nightly check of the rights of Claude Code
+
+[Timer]
+OnCalendar=*-*-* 00:35:00
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,21 @@
+# Compare the rights of Claude Code on this machine with what they should be, and sign the result for logo
+# (kreuzlin/logo docs/security.md, "Rights"). Started by security-rights.timer and after a deploy.
+[Unit]
+Description=Check the rights of Claude Code on this machine
+After=network.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/security-rights run
+TimeoutStartSec=90min
+# Everything else on the machine goes first.
+Nice=19
+CPUWeight=10
+IOSchedulingClass=idle
+MemoryMax=300M
+StateDirectory=security-agent
+StateDirectoryMode=0755
+# No ProtectSystem, ProtectHome, PrivateTmp or NoNewPrivileges here, on purpose: the check becomes claude and
+# looks at what it can write and whether sudo works. Behind such a wall it would find nothing and call that good.
+IPAddressDeny=any
+IPAddressAllow=localhost

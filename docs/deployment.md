@@ -364,6 +364,18 @@ versions are never changed; changed challenges get a new draft for the coaches
 - **Dependabot PRs**: new minor/major versions arrive on Mondays; small updates
   are merged without asking (above). PostgreSQL major upgrades need a dump and
   restore (section 7) and are done deliberately.
+- **Docker** itself is updated by `unattended-upgrades` too
+  (`server/apt/53-docker-updates`); running containers restart with it.
+- **Looks at the machine by itself**: `security-agent` (`server/security-agent/`,
+  a copy of a shared source) lists once a week what is installed and lets Lynis
+  look at the settings of Linux. `security-rights` compares every night what
+  `claude` may do with `server/security-rights.toml` and signs the result with
+  the host key of the server. Both only read and open no port; the maintainer's
+  home network fetches the results with the fixed read commands `security-agent show`
+  and `security-rights show`. Results and open points never go into this repository.
+- A new right for `claude`, a new key or a new service account goes into
+  `server/security-rights.toml` in the same change, and only when the maintainer
+  has decided it; otherwise the nightly look reports it.
 
 ## 5. The machine: `pam deploy checkermint`
 

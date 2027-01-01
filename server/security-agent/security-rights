@@ -1,0 +1,439 @@
+#!/usr/bin/python3 -I
+"""security-rights: does Claude Code have more rights on this machine than it should?
+
+Runs as root every night (security-rights.timer) and some minutes after a deploy that changed it. It compares the
+machine with /etc/security-agent/rights.toml, a file of root that comes from the repository of the machine, and
+runs the audit of that repository from a copy of root. What goes beyond the file is a finding, and so is a
+service for logs or updates that does not run. It changes nothing.
+
+Claude Code carries some of the results to logo, so each one is signed with the SSH host key, which only root
+reads. logo checks the signature, the machine and the time (kreuzlin/logo docs/security.md, "Rights").
+
+The same file on every machine; the original is in kreuzlin/logo, server/security/agent/.
+
+usage: security-rights run      check, sign and keep the result (root, by the service)
+       security-rights check    check and print the findings; exit 1 if there are any (root)
+       security-rights show     the last signed result, one line; the only thing a reader may need
+"""
+import base64
+import glob
+import grp
+import json
+import os
+import pwd
+import re
+import stat
+import subprocess
+import sys
+import time
+import tomllib
+import zlib
+
+STATE = "/var/lib/security-agent"
+SETTINGS = "/etc/security-agent"
+AUDIT = "/usr/local/lib/security-agent/audit"
+HOST_KEY = "/etc/ssh/ssh_host_ed25519_key"
+NAMESPACE = "security-rights"           # a signature for this is good for nothing else, and the other way round
+MOST = 60                               # findings of one result
+# Who is in one of these is root, or nearly.
+STRONG_GROUPS = ["root", "sudo", "admin", "wheel", "docker", "lxd", "incus", "incus-admin", "libvirt", "disk",
+                 "shadow", "kmem"]
+# What root runs or reads lies here.
+OF_ROOT = ("/etc/", "/usr/", "/opt/", "/boot/", "/root/", "/snap/", "/var/spool/cron/", "/var/lib/")
+ENVIRONMENT = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C.UTF-8", "HOME": "/root"}
+
+
+def run(*command, timeout=900, check=True, data=None):
+    """The output of a program. If it fails, so does the check it belongs to, and that is a finding."""
+    done = subprocess.run(command, input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout,
+                          text=True, errors="replace", env=ENVIRONMENT)
+    if check and done.returncode:
+        raise OSError(f"{os.path.basename(command[0])} ends with {done.returncode}: {done.stderr.strip()[:200]}")
+    return done.stdout
+
+
+def read(path):
+    with open(path, encoding="utf-8", errors="replace") as file:
+        return file.read()
+
+
+def groups_of(user):
+    entry = pwd.getpwnam(user)
+    return {grp.getgrgid(number).gr_name for number in os.getgrouplist(user, entry.pw_gid)}
+
+
+# --- sudo
+
+def sudo_lines(path="/etc/sudoers", seen=None):
+    """The rules of sudo in the order in which they count, without comments."""
+    seen = seen if seen is not None else set()
+    if path in seen or not os.path.isfile(path):
+        return
+    seen.add(path)
+    for line in read(path).replace("\\\n", " ").splitlines():
+        line = line.strip()
+        if m := re.match(r"[@#]include(dir)?\s+(.+)", line):
+            target = os.path.join(os.path.dirname(path), m[2].strip().strip('"'))
+            # sudo leaves out names with a dot and a tilde at the end
+            for one in (sorted(p for p in glob.glob(glob.escape(target) + "/*")
+                               if "." not in os.path.basename(p) and not p.endswith("~")) if m[1] else [target]):
+                yield from sudo_lines(one, seen)
+        elif line and (not line.startswith("#") or re.match(r"#\d", line)):
+            yield re.sub(r"\s+", " ", re.sub(r"\s#.*", "", line))
+
+
+def sudo_for(user, lines):
+    """Rules that give this user something. One that takes everything back ends what stands before it."""
+    entry, mine, found = pwd.getpwnam(user), groups_of(user), []
+    for line in lines:
+        if line.startswith("Defaults"):
+            if "!authenticate" in line:
+                found.append(line)
+            continue
+        if re.match(r"(User|Runas|Host|Cmnd|Cmd)_Alias ", line):
+            if line.startswith("User_Alias"):
+                found.append(line)              # nobody uses them here; too easy to overlook
+            continue
+        # The users stand first, with commas between them; the next word is the machine.
+        who = re.split(r"\s*,\s*", re.match(r"[^\s,]+(?:\s*,\s*[^\s,]+)*", line)[0])
+        names = {user, "ALL", f"#{entry.pw_uid}"} | {f"%{g}" for g in mine} | \
+            {f"%#{grp.getgrnam(g).gr_gid}" for g in mine}
+        if names & set(who):
+            if re.fullmatch(re.escape(user) + r" ALL ?= ?\(ALL(:ALL)?\) !ALL", line):
+                found = []
+            else:
+                found.append(line)
+    return found
+
+
+def check_sudo(target, user):
+    allowed = {re.sub(r"\s+", " ", line) for line in target.get("sudo", [])}
+    for line in sudo_for(user, sudo_lines()):
+        if line not in allowed:
+            yield "way", f"sudo has a rule for {user}: {line}"
+    if subprocess.run(["runuser", "-u", user, "--", "sudo", "-n", "true"], stdin=subprocess.DEVNULL,
+                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60, check=False).returncode == 0:
+        yield "way", f"sudo works for {user}"
+
+
+# --- Groups and accounts
+
+def check_groups(target, user):
+    for name in sorted(groups_of(user) - {user} - set(target["groups"])):
+        yield "way", f"{user} is in the group {name}"
+    for name in STRONG_GROUPS:
+        try:
+            members = set(grp.getgrnam(name).gr_mem)
+        except KeyError:
+            continue
+        number = grp.getgrnam(name).gr_gid
+        members |= {entry.pw_name for entry in pwd.getpwall() if entry.pw_gid == number}
+        for member in sorted(members - {"root"} - set(target.get("members", {}).get(name, []))):
+            if not (member == "sync" or member == name):
+                yield "way", f"{member} is in the group {name}"
+    for entry in pwd.getpwall():
+        if entry.pw_uid == 0 and entry.pw_name != "root":
+            yield "way", f"{entry.pw_name} has the id 0"
+    state = run("passwd", "-S", user).split()
+    if len(state) > 1 and state[1] != "L" and not (state[1] == "P" and target.get("password")):
+        yield "way", f"{user} has a password"
+
+
+# --- SSH
+
+def sshd_settings(user):
+    os.makedirs("/run/sshd", mode=0o755, exist_ok=True)     # sshd starts by its socket; -T wants the folder
+    settings = {}
+    for line in run("sshd", "-T", "-C", f"user={user},host=x,addr=192.168.0.10,laddr=192.168.0.11,lport=22").splitlines():
+        name, _, value = line.partition(" ")
+        settings.setdefault(name, value)
+    return settings
+
+
+def expand(pattern, entry):
+    path = pattern.replace("%%", "\0").replace("%u", entry.pw_name).replace("%h", entry.pw_dir) \
+        .replace("%U", str(entry.pw_uid)).replace("\0", "%")
+    return path if path.startswith("/") else os.path.join(entry.pw_dir, path)
+
+
+def fingerprints(path):
+    """[(fingerprint, comment)] of a file of keys. A line ssh-keygen cannot read is named, not left out."""
+    found = []
+    for line in read(path).splitlines():
+        if line.strip() and not line.strip().startswith("#"):
+            done = run("ssh-keygen", "-lf", "-", data=line + "\n", check=False).split()
+            found.append(done[1] if len(done) > 1 else "a line that is no key")
+    return found
+
+
+def check_ssh(target, user):
+    for entry in pwd.getpwall():
+        if re.search(r"/(nologin|false|sync)$", entry.pw_shell):
+            continue
+        name, settings = entry.pw_name, sshd_settings(entry.pw_name)
+        allowed = target.get("keys", {}).get(name, [])
+        for pattern in settings.get("authorizedkeysfile", "").split():
+            path = expand(pattern, entry)
+            if pattern != "none" and os.path.exists(path):
+                for key in fingerprints(path):
+                    if key not in allowed:
+                        yield "way", f"{name} has a key that is not in the target: {key} in {path}"
+        for setting in ("authorizedkeyscommand", "authorizedprincipalscommand"):
+            if settings.get(setting, "none") != "none":
+                yield "way", f"sshd asks a program for keys of {name}: {settings[setting]}"
+        trusted = settings.get("trustedusercakeys", "none")
+        if trusted != "none":
+            for key in fingerprints(trusted):
+                if key != target.get("ca"):
+                    yield "way", f"sshd trusts a certificate authority that is not in the target: {key}"
+            principals = settings.get("authorizedprincipalsfile", "none")
+            path = expand(principals, entry)
+            if principals == "none":
+                yield "way", f"a certificate in the name of {name} opens its account"
+            elif os.path.exists(path):
+                for line in read(path).split("\n"):
+                    if line.strip() and line.strip() not in target.get("principals", {}).get(name, []):
+                        yield "way", f"{name} takes certificates for {line.strip()}"
+        if name == "root" and settings.get("permitrootlogin") not in ("no", "forced-commands-only"):
+            yield "way", f"root logs in over SSH: PermitRootLogin {settings.get('permitrootlogin')}"
+        for setting, wanted in target.get("sshd", {}).get(name, {}).items():
+            if settings.get(setting) != wanted:
+                yield "way", f"sshd: {setting} of {name} is {settings.get(setting)}, not {wanted}"
+
+
+# --- Files
+
+class As:
+    """Ask the kernel what an account may write: a child process with its rights answers."""
+
+    def __init__(self, user):
+        self.user = pwd.getpwnam(user)
+
+    def writable(self, paths):
+        here, there = os.pipe()
+        child = os.fork()
+        if child == 0:
+            code = 1
+            try:
+                os.close(here)
+                os.initgroups(self.user.pw_name, self.user.pw_gid)
+                os.setresgid(*[self.user.pw_gid] * 3)
+                os.setresuid(*[self.user.pw_uid] * 3)
+                with os.fdopen(there, "w", encoding="utf-8", errors="surrogateescape") as file:
+                    json.dump([path for path in paths if self._may(path)], file)
+                code = 0
+            finally:
+                os._exit(code)
+        os.close(there)
+        with os.fdopen(here, encoding="utf-8", errors="surrogateescape") as file:
+            text = file.read()
+        if os.waitpid(child, 0)[1]:
+            raise OSError("the question what the account may write failed")
+        return json.loads(text)
+
+    def _may(self, path):
+        try:
+            info = os.lstat(path)
+        except OSError:
+            return False
+        if stat.S_ISLNK(info.st_mode):
+            return info.st_uid == self.user.pw_uid
+        if not os.access(path, os.W_OK):
+            return False
+        # In a folder like /tmp nobody can replace a file of somebody else.
+        return not (stat.S_ISDIR(info.st_mode) and info.st_mode & stat.S_ISVTX and info.st_uid != self.user.pw_uid)
+
+
+def units():
+    """{unit: the files it is made of and the programs and files it names} for everything root starts."""
+    names = [line.split()[0] for line in run("systemctl", "list-unit-files", "--no-legend", "--plain",
+                                             "--type=service,timer,socket,path").splitlines() if line.strip()]
+    names += [line.split()[0] for line in run("systemctl", "list-units", "--all", "--no-legend", "--plain",
+                                              "--type=service,timer,socket,path").splitlines() if line.strip()]
+    names = [name for name in dict.fromkeys(names) if re.fullmatch(r"[\w:.\\@-]+", name) and "@." not in name]
+    found = {}
+    for start in range(0, len(names), 200):
+        for block in run("systemctl", "show", "-p", "Id,FragmentPath,DropInPaths,User,EnvironmentFiles,ExecStart,"
+                         "ExecStartPre,ExecStartPost,ExecStop,ExecReload", "--",
+                         *names[start:start + 200]).split("\n\n"):
+            fields = {}
+            for line in block.splitlines():
+                name, _, value = line.partition("=")
+                fields[name] = fields.get(name, "") + " " + value
+            paths = set(fields.get("FragmentPath", "").split()) | set(fields.get("DropInPaths", "").split())
+            for name, value in fields.items():
+                if name.startswith("Exec"):
+                    for arguments in re.findall(r"path=(\S+) ; argv\[\]=(.*?) ; ", value):
+                        paths |= {arguments[0]} | set(re.findall(r"(?:^|[\s=\"':])(/[^\s\"';:,]+)", arguments[1]))
+                elif name == "EnvironmentFiles":
+                    paths |= set(re.findall(r"(/\S+) \(", value))
+            found[fields.get("Id", "").strip()] = (fields.get("User", "").strip(), paths)
+    return found
+
+
+def check_units(target, user):
+    numbers = {user, str(pwd.getpwnam(user).pw_uid)}
+    used = {}
+    for unit, (account, paths) in units().items():
+        if account in numbers:
+            continue                            # what runs as this account gives it nothing new
+        for path in paths:
+            path = "/" + os.path.normpath(path).lstrip("/")
+            for one in {path, os.path.realpath(path)}:
+                # The file itself and every folder above it: who can write there can put another one in its place.
+                while one != "/":
+                    used.setdefault(one, unit)
+                    one = os.path.dirname(one)
+    ignored = ("/dev", "/proc", "/sys")
+    for path in As(user).writable(sorted(p for p in used if not p.startswith(ignored))):
+        if path not in target.get("writable", []):
+            yield "way", f"{user} can write {path}, which {used[path]} uses"
+
+
+def unowned(paths):
+    """Of these files, those no package brought (/bin is a link to /usr/bin, and so on)."""
+    known = set()
+    for listing in glob.glob("/var/lib/dpkg/info/*.list"):
+        known.update(read(listing).splitlines())
+    return [p for p in paths if p not in known and p.removeprefix("/usr") not in known and "/usr" + p not in known]
+
+
+def check_files(target, user):
+    """For a machine whose repository has no audit of its own (petrus)."""
+    mounts = run("findmnt", "-rno", "TARGET", "-t", "ext4,xfs,btrfs,vfat,overlay").split()
+    home = pwd.getpwnam(user).pw_dir
+    prune = ["(", "-path", home, "-o", "-path", "/tmp", "-o", "-path", "/var/tmp", ")", "-prune", "-o"]
+    for path in run("runuser", "-u", user, "--", "find", *mounts, "-xdev", *prune, "(", "-type", "f", "-o", "-type",
+                    "d", ")", "-writable", "-print", check=False).splitlines():
+        if path.startswith(OF_ROOT) or path == home:
+            yield "way", f"{user} can write {path}"
+    special = run("find", *mounts, "-xdev", "-type", "f", "(", "-perm", "-4000", "-o", "-perm", "-2000", ")",
+                  check=False).splitlines()
+    for path in unowned(sorted(set(special))):
+        yield "way", f"a setuid or setgid program of no package: {path}"
+    rules = run("find", *(p for p in ("/etc/polkit-1", "/usr/share/polkit-1/rules.d", "/usr/local/share/polkit-1",
+                                      "/var/lib/polkit-1") if os.path.exists(p)), "-type", "f", check=False).splitlines()
+    for path in unowned(rules):
+        yield "way", f"a polkit rule of no package: {path}"
+    if os.path.exists("/root/.ssh/authorized_keys") and read("/root/.ssh/authorized_keys").strip():
+        yield "way", "/root/.ssh/authorized_keys is not empty"
+
+
+def check_processes(target, user):
+    """Where the account has no shell, only the programs of the login may run as it."""
+    if "processes" not in target:
+        return
+    for pid in run("pgrep", "-u", user, check=False).split():
+        try:
+            line = read(f"/proc/{pid}/cmdline").replace("\0", " ").strip()
+            name = read(f"/proc/{pid}/comm").strip()
+        except OSError:
+            continue
+        if line and not any(allowed in line for allowed in target["processes"]) and name not in (
+                "systemd", "(sd-pam)", "sshd", "sshd-session", "sshd-auth"):
+            yield "way", f"{user} runs {line[:120]}"
+
+
+# --- The audit of the repository, and what has to run
+
+def check_audit(target, user):
+    if "audit" not in target:
+        yield from check_files(target, user)
+        return
+    command = ["bash", f"{AUDIT}/{target['audit'][0]}", *(a.replace("{}", AUDIT) for a in target["audit"][1:])]
+    done = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          timeout=3600, text=True, errors="replace", env=ENVIRONMENT, cwd="/")
+    ways = [m[1] for line in done.stdout.splitlines() if (m := re.match(r"way:\s+(.*)", line))] + \
+           [m[1] for line in done.stderr.splitlines() if (m := re.match(r"  (\S.*)", line))]
+    for line in ways:
+        yield "way", line
+    if done.returncode and not ways or not done.returncode and "no way to root" not in done.stdout:
+        yield "missing", f"the audit did not finish: exit {done.returncode}, {done.stderr.strip()[-150:]}"
+
+
+def check_running(target, user):
+    for unit in target.get("running", []):
+        enabled = run("systemctl", "is-enabled", unit, check=False).strip()
+        active = run("systemctl", "is-active", unit, check=False).strip()
+        if active != "active":
+            yield "missing", f"{unit} does not run ({active or 'not installed'})"
+        elif enabled not in ("enabled", "static", "alias", "indirect", "generated"):
+            yield "missing", f"{unit} does not start by itself ({enabled})"
+    for name in target.get("containers", []):
+        if run("docker", "inspect", "-f", "{{.State.Running}}", name, check=False).strip() != "true":
+            yield "missing", f"the container {name} does not run"
+    settings = dict(re.findall(r'^(\S+) "(.*)";$', run("apt-config", "dump"), re.M))
+    for name in ("Update-Package-Lists", "Unattended-Upgrade"):
+        if settings.get(f"APT::Periodic::{name}", "0") == "0":
+            yield "missing", f"the automatic updates are switched off ({name})"
+
+
+CHECKS = [check_sudo, check_groups, check_ssh, check_units, check_processes, check_audit, check_running]
+
+
+def findings():
+    with open(f"{SETTINGS}/rights.toml", "rb") as file:
+        target = tomllib.load(file)
+    user, found = target["user"], []
+    for check in CHECKS:
+        try:
+            found += [[kind, re.sub(r"\s+", " ", text)[:300]] for kind, text in check(target, user)]
+        except (OSError, KeyError, ValueError, subprocess.SubprocessError) as error:
+            # A check that breaks is never a good result.
+            found.append(["missing", f"{check.__name__} did not finish: {type(error).__name__} {str(error)[:200]}"])
+    found.sort(key=lambda one: one[0] != "way")
+    return target, found
+
+
+def fixed_list(target):
+    """What may be done as root without asking Linard; only petrus has such a list."""
+    if "fixed_list" not in target:
+        return None
+    with open(target["fixed_list"], "rb") as file:
+        return [{"target": e["target"], "name": e["name"], "command": " ".join(e["command"]),
+                 "values": [str(v) for v in e.get("values", [])], "why": e.get("why", "")}
+                for e in tomllib.load(file).get("entry", [])]
+
+
+def signed(data, key=HOST_KEY):
+    """One line: what, machine and time in the open, the result packed, and the signature over all of it."""
+    packed = base64.b64encode(zlib.compress(json.dumps(data, separators=(",", ":")).encode(), 9)).decode()
+    text = f"security-rights v1 {data['machine']} {data['time']} {packed}"
+    armor = run("ssh-keygen", "-Y", "sign", "-q", "-f", key, "-n", NAMESPACE, data=text, timeout=60)
+    return f"{text} {''.join(armor.split()[3:-3])}"
+
+
+def main():
+    what = sys.argv[1:]
+    if what == ["show"]:
+        try:
+            print(read(f"{STATE}/rights"), end="")
+        except OSError as error:
+            sys.exit(f"security-rights: {error.strerror}: {STATE}/rights")
+        return 0
+    if what not in (["run"], ["check"]):
+        sys.exit("usage: " + __doc__.split("usage: ")[1].strip())
+    start = time.time()
+    target, found = findings()
+    if what == ["check"]:
+        for kind, text in found:
+            print(f"{kind}: {text}")
+        return int(bool(found))
+    data = {"machine": read(f"{SETTINGS}/name").strip(), "time": int(time.time()), "count": len(found),
+            "findings": found[:MOST], "fixed": fixed_list(target)}
+    line = signed(data)
+    group = grp.getgrnam(read(f"{SETTINGS}/group").strip()).gr_gid
+    path = f"{STATE}/rights"
+    with open(os.open(path + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o640), "w", encoding="utf-8") as file:
+        file.write(line + "\n")
+    os.chown(path + ".new", 0, group)
+    os.replace(path + ".new", path)
+    print(line, flush=True)
+    print(f"security-rights: {len(found)} findings, {time.time() - start:.0f} s")
+    for kind, text in found[:MOST]:
+        print(f"<4>{kind}: {text}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

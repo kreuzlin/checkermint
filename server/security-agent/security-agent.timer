@@ -1,0 +1,11 @@
+# Sunday night, before the restarts, backups and restore tests (kreuzlin/logo docs/security.md, "Times").
+[Unit]
+Description=Weekly lists for the security check of logo, and Lynis
+
+[Timer]
+OnCalendar=Sun *-*-* 01:15:00
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
