@@ -129,7 +129,7 @@ jobs:
 
       - name: Scripts
         run: >-
-          shellcheck -x server/setup.sh server/site.sh server/access/access.sh
+          shellcheck -x server/setup.sh server/site.sh server/access/access.sh server/security-agent/install.sh
           server/more.sh server/app/*.sh server/app/command
           server/git/*.sh server/git/command tools/rehearsal/*.sh
 

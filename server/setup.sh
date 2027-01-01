@@ -35,9 +35,10 @@ put() {
         changed=yes
     fi
 }
-access() {
+# told <command>...: run it; its lines "changed: ..." go to the others.
+told() {
     local output line
-    output=$(bash "$here/access/access.sh" "$@")
+    output=$("$@")
     while read -r line; do
         case "$line" in
             "changed: "*) changes+=("${line#changed: }") ;;
@@ -45,6 +46,7 @@ access() {
         esac
     done <<<"$output"
 }
+access() { told bash "$here/access/access.sh" "$@"; }
 as_service() { (cd / && runuser -u "$service" -- env "$@"); }
 # settings_for <file> <target>: the settings of an old .env, for root and the service
 # account. The version comes from the file pin, not from the settings.
@@ -233,6 +235,15 @@ if [ "$moving" = yes ]; then
     for_root "$old"
     touch "$kept/moved"
 fi
+
+# --- Updates of Docker by themselves; and what is installed, the settings, and every night the rights of claude,
+# looked at by root. The results stay on the server, and only the maintainer gets them.
+put "$here/apt/53-docker-updates" /etc/apt/apt.conf.d/53-docker-updates 644
+audit=()
+for file in "$here/access/access.sh" "$here/site.sh" "$here"/sudo/*; do
+    audit+=("${file#"$here/"}=$file")
+done
+told bash "$here/security-agent/install.sh" "$project" adm "$here/security-rights.toml" "${audit[@]}"
 
 [ -z "$late" ] || { printf 'changed: %s\n' "${changes[@]}"; stop "$late"; }
 

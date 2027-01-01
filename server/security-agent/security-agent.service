@@ -1,0 +1,26 @@
+# The installed packages, programs and images of this machine, and the report of Lynis, for logo
+# (kreuzlin/logo docs/security.md). Started by security-agent.timer and after a deploy.
+[Unit]
+Description=Lists for the weekly security check of logo, and Lynis
+After=network.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/security-agent run
+TimeoutStartSec=90min
+# Everything else on the machine goes first.
+Nice=19
+CPUWeight=10
+IOSchedulingClass=idle
+MemoryMax=400M
+# It has to look everywhere as root, and may write only its own folder and temporary files.
+StateDirectory=security-agent
+StateDirectoryMode=0755
+ProtectSystem=strict
+ReadWritePaths=/run /tmp /var/tmp
+ProtectHome=read-only
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+# Lynis only looks at what runs here; nothing leaves the machine.
+IPAddressDeny=any
+IPAddressAllow=localhost
