@@ -1,13 +1,9 @@
-# Caddy configuration for production (ADR 0005). Values come from .env via
-# compose.prod.yaml. Caddy obtains and renews the TLS certificate itself and
-# redirects HTTP to HTTPS. No ACME account email: Let's Encrypt no longer
-# sends expiry notices, and Caddy renews automatically.
+# Caddy configuration for production (ADR 0005). Installed by server/setup.sh;
+# values come from /etc/checkermint/env via compose.yaml. Caddy obtains and
+# renews the TLS certificate itself and redirects HTTP to HTTPS. No ACME account
+# email: Let's Encrypt no longer sends expiry notices, and Caddy renews by itself.
 
 {$SITE_ADDRESS} {
-	# Server-specific snippets, e.g. Basic Auth during a test phase
-	# (see deploy/caddy.d/README.md). No matching file is fine.
-	import /etc/caddy/caddy.d/*.caddy
-
 	encode zstd gzip
 
 	header {
@@ -51,7 +47,7 @@
 
 # GearsBot simulator (ADR 0019) on its own origin, e.g. sim.example.ch. The
 # sim container sets the CSP, cache and robots headers itself. Without
-# SIM_ADDRESS, compose.prod.yaml sets a harmless placeholder.
+# SIM_ADDRESS, compose.yaml sets a harmless placeholder.
 {$SIM_ADDRESS} {
 	header {
 		Strict-Transport-Security "max-age=31536000"
@@ -72,10 +68,10 @@
 }
 
 # Forgejo, the club's Git server (ADR 0023), on its own host name, e.g.
-# git.example.ch. It is a separate Compose project (repository
-# kreuzlin/checkermint-git) reached over the shared Docker network
+# git.example.ch. It is a separate Compose project (server/git/,
+# docs in kreuzlin/checkermint-git) reached over the shared Docker network
 # "forgejo-proxy"; only this Caddy joins it. If Forgejo is stopped, only
-# this host answers 502. Without GIT_ADDRESS, compose.prod.yaml sets a
+# this host answers 502. Without GIT_ADDRESS, compose.yaml sets a
 # harmless placeholder.
 {$GIT_ADDRESS} {
 	header {
@@ -118,7 +114,7 @@
 
 # Other host names (e.g. www.example.ch) redirect permanently to the main
 # address, keeping the path. Caddy gets certificates for them too.
-# Without REDIRECT_ADDRESSES, compose.prod.yaml sets a harmless placeholder.
+# Without REDIRECT_ADDRESSES, compose.yaml sets a harmless placeholder.
 {$REDIRECT_ADDRESSES} {
 	redir https://{$SITE_ADDRESS}{uri} permanent
 }

@@ -1,0 +1,14 @@
+# The jobs of Checkermint and Forgejo (docs/deployment.md, section 6), as
+# checkermint-run. Installed by server/setup.sh as /etc/cron.d/checkermint. Times: the
+# time zone of the server, Europe/Zurich.
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+MAILTO=""
+# Backup of Forgejo, nightly 01:30
+30 1 * * * checkermint-run /usr/local/lib/checkermint-git/backup.sh 2>&1 | logger -t checkermint-git-backup
+# Database dump and uploaded files before the UpCloud backup, nightly 02:00
+0 2 * * * checkermint-run /usr/local/lib/checkermint/backup.sh 2>&1 | logger -t checkermint-backup
+# Automatic deploy of new images of the site and the simulator, every minute
+* * * * * checkermint-run /usr/local/lib/checkermint/auto-update.sh web sim 2>&1 | logger -t checkermint-update
+# All images incl. caddy and postgres, daily 05:30 (after a possible reboot)
+30 5 * * * checkermint-run /usr/local/lib/checkermint/auto-update.sh 2>&1 | logger -t checkermint-update

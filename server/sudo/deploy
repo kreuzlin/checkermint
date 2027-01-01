@@ -1,0 +1,4 @@
+# The maintainer's key for new servers logs in as deploy and becomes root without a
+# password. It stays for now (docs/deployment.md, section 2). Installed as
+# /etc/sudoers.d/deploy.
+deploy ALL=(ALL) NOPASSWD:ALL

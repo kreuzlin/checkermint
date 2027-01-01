@@ -33,3 +33,5 @@ to Checkermint.
 | 0021 | [Simulator configuration on task versions, completion code check](0021-simulator-configuration-on-task-versions.md) | accepted |
 | 0022 | [GearsBot license (GPLv3) and attribution](0022-gearsbot-license-and-attribution.md) | accepted |
 | 0023 | [Forgejo behind the Checkermint Caddy](0023-forgejo-behind-the-checkermint-caddy.md) | accepted |
+| 0024 | [Scan images with Trivy](0024-scan-images-with-trivy.md) | accepted |
+| 0025 | [Code and machine apart](0025-code-and-machine-apart.md) | accepted |

@@ -124,26 +124,12 @@ Rationale lives in `docs/decisions/`. To deviate, write a new ADR first.
      `gh pr checks <N> --watch`, then check again). If the PR stays queued
      because `main` moved in the meantime (`mergeStateStatus` `BEHIND`),
      run `gh pr update-branch <N>`; the checks run again and auto-merge
-     continues. Anything else means the merge did not happen – report it,
-     do not deploy.
-  3. Deploy (see below) and report the result.
-  - **Ask first – then merge after the maintainer's OK** (small
-    dependency updates excepted, see below). For these PRs,
-    open the PR, explain in the chat what it changes and why it needs an
-    OK, and wait. After an explicit OK in the chat, Claude merges it
-    itself (an OK covers only that PR):
-    - **migrations that delete data or fields or rework existing data**
-      (e.g. `RemoveField`, `DeleteModel`, data migrations that change or
-      delete existing rows). Migrations that only add fields or tables, or
-      fill a new field without touching existing values, need no OK;
-    - changes to the **server, DNS, Caddy, secrets or `scripts/deploy.sh`**:
-      e.g. `compose.prod.yaml`, `deploy/` (Caddyfile), new or changed
-      secret variables in `.env.example`, anything that needs manual steps
-      on the server (`.env`, cron, packages);
-    - **CI changes that weaken or remove checks** (e.g. dropping a test or
-      lint step, removing a required job, `continue-on-error`, a new entry
-      in `.trivyignore.yaml`). Other CI changes need no OK.
-    - When in doubt whether a PR falls under these cases, ask.
+     continues. Anything else means the merge did not happen – report it.
+  3. Check that it went live (see "Deploys are automatic") and report.
+  - Ask the maintainer once, early, only for what nobody has decided yet and what
+    is irreversible or a matter of trust: deleting data (also migrations that
+    delete or rework it), costs, messages to third parties, new rights, changes that weaken a control, check, alert or backup
+    (e.g. a test or scan step, a new entry in `.trivyignore.yaml`).
   - If the PR is already merged, say so and skip the merge command.
 - **Small dependency updates – merged without asking** (maintainer's
   decision, 2026-12-30). A Dependabot PR is a *small update* when all of
@@ -161,34 +147,22 @@ Rationale lives in `docs/decisions/`. To deviate, write a new ADR first.
 
   A small update is merged (squash) without asking – by the maintainer's
   automatic update job or by Claude – and installed the normal way
-  (`scripts/deploy.sh`), only when the newest backup is less than 24 hours old and no
+  (automatically within a minute after CI has pushed the image, see
+  "Deploys are automatic" below), only when the newest backup is less than 24 hours old and no
   deploy or restore test is running. Afterwards the version (`/version`
   shows the merge commit), the content of the site and the log (no new
   errors) are checked. If a check fails, the previous version is started
-  again (`scripts/deploy.sh --rollback`: the images that ran before the
-  deploy), the same version is not tried again and no further update
+  again (`checkermint rollback`; automatic deploys stop until `checkermint update`, once the
+  cause is solved), the same version is not tried again and no further update
   is installed until the cause is solved. Dependabot PRs do not update
   `docs/STATUS.md`. Everything else – a new major version, red checks, any
-  other change – waits for the maintainer as before.
-- **Deploying** (after Claude's own merge, if the PR changes the app):
-  1. Wait until CI on `main` has pushed the image for the merge commit:
-     `gh run list --branch main --limit 1`, then `gh run watch <run-id>`.
-  2. `ssh deploy@85.9.202.23 'cd /srv/checkermint && scripts/deploy.sh'`
-  3. `curl -s https://checkermint.ch/version` must show the merge commit;
-     `curl -s -o /dev/null -w "%{http_code}\n" https://checkermint.ch/` must be `200`.
-  - Docs- or CI-only changes need no deploy (the live commit then lags behind
-    `main`). If CI or the deploy fails, report it and stop – no retries that
-    change the server.
-- **Commands on the server** (maintainer's rule, 2026-11-21): without the
-  maintainer's explicit OK, Claude runs only **read-only** commands on the
-  server – e.g. checking `/version`, reading logs, `docker compose ps`,
-  `git log`, `df`, `crontab -l`, reading `.env` keys without values.
-  Everything that executes or changes something needs the OK first: also
-  `scripts/deploy.sh` (even "just to measure"), `scripts/backup.sh`,
-  `scripts/test-restore.sh`, `manage.py` commands that write, editing
-  `.env` or the crontab, installing packages, restarting containers.
-  Exception: the normal deployment after a merged PR (above). An OK covers
-  only the task it was given for.
+  other change – is no small update and goes the normal way ("Merging"). An update
+  of an image in `server/` is live only after `pam deploy checkermint`.
+- **Deploys are automatic** (ADR 0025): within about a minute after CI has pushed
+  the image for a merge commit, the server starts it. After a merge, check
+  `https://checkermint.ch/version`; if it still shows the old commit after
+  5 minutes, look at `checkermint status` and the log
+  (`journalctl -t checkermint-update`) and run `checkermint update`.
 - **Trivy findings** (ADR 0024): if the image scan fails, first try to fix
   it (update the dependency in `uv.lock`, or rebuild on a newer base
   image). Only if no fix is possible, propose an entry in
@@ -214,9 +188,34 @@ Rationale lives in `docs/decisions/`. To deviate, write a new ADR first.
 - Open work is tracked as GitHub issues (labels `ops`, `content`, `bug`,
   `enhancement`); reference them in PRs (`Fixes #N`).
 
+## Code and machine (ADR 0025)
+
+- **Without approval:** the site. Merging to `main` deploys it; on the server
+  (`ssh checkermint`, user `claude`) the fixed commands `checkermint status`, `update`,
+  `rollback`, `restore-test` and `logs web|caddy|sim|db`, and
+  `checkermint-git status`, `restore-test` and `logs`, and reading `journalctl`.
+- **With the maintainer's approval, each time:** the machine. Everything in
+  `server/` (Compose file, Caddyfile, scripts, jobs, SSH, accounts) comes to the
+  server only with `pam deploy checkermint --reason "..."` after the merge; packages,
+  settings and anything else as root with `pam run checkermint`. Never by hand.
+- A PR that changes `server/` is rehearsed first (`tools/rehearsal/`) and names the
+  way back. After the deploy, `tree` in `checkermint status` must be
+  `git rev-parse origin/main:server`.
+- Claude never uses the accounts `linard`, `deploy` and `checkermint-run` and never reads
+  `/etc/checkermint/env`, `/etc/checkermint-git/env`, a backup or an uploaded file, not
+  even through an approved script. Giving `claude` another command, a group, `sudo` or a container more rights is a new right: only
+  with the maintainer's yes.
+- If something goes wrong: first get the site back (`checkermint rollback`, or
+  `pam deploy checkermint <commit before>`), then look for the cause.
+- **Forgejo** (repository `kreuzlin/checkermint-git`) runs on the same server; what runs
+  it is in `server/git/`, and its image comes only with a deploy of the machine.
+- **This repository is public.** No weaknesses, no addresses of private networks, no
+  reports and nothing about other machines of the maintainer in files, commits, PRs
+  and issues.
+
 ## Secrets
 
-- Secrets only in `.env` (never committed). The repo contains only
+- Secrets only in `.env`, on the server in `/etc/checkermint/env` (never committed). The repo contains only
   `.env.example` with placeholders and comments.
 - Every new environment variable is documented in `.env.example` at the same time.
 - No passwords, tokens or personal data in code, tests, fixtures or docs.
@@ -268,5 +267,5 @@ uv run ruff format .
 
 - Inside the container use `python manage.py`, not `uv run` (the venv is
   at `/opt/venv` and on `PATH`; `uv run` would try to sync dev dependencies).
-- `compose.yaml` is the development setup; `compose.prod.yaml` is production
+- `compose.yaml` is the development setup; `server/app/compose.yaml` is production
   (Caddy + GHCR image, see `docs/deployment.md`).

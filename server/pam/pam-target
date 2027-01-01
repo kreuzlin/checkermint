@@ -1,0 +1,212 @@
+#!/usr/bin/python3 -IB
+"""pam-target: the only thing a certificate of petrus-pam can start on a target (docs/pam.md of
+kreuzlin/petrus). Installed as /usr/local/sbin/pam-target on every target; the same file lies in the
+repository of each target, kreuzlin/petrus server/pam/pam-target is the original.
+
+It is always the forced command of a certificate; what the client asks for is ignored.
+
+  pam-target run ID SHA256 SECONDS   say READY, take a script on standard input, run it once as root
+                                     if its SHA-256 is right, and give back output and exit code
+  pam-target collect ID              give back the result of a run whose connection broke; an ID
+                                     that has not started yet can never start afterwards
+  pam-target deployed                the commit of the last deploy
+  pam-target note ID                 only for systemd: write down how the run ended
+
+The script runs in a unit of its own, pam-ID.service: it goes on when the SSH connection, sshd or
+petrus-pam end, and systemd ends it with everything it started when the time is over.
+The answer is one line of JSON, then the bytes of standard output and standard error.
+"""
+import hashlib
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import time
+
+BASE = "/var/lib/pam-target"
+SCRIPT_BYTES = 16 * 1024 * 1024
+OUTPUT_BYTES = 32 * 1024 * 1024     # of each stream; a screenshot of bb has 15 MB
+KEEP = 24 * 3600
+LOST_AFTER = 10                     # seconds without the unit and without a result
+
+
+def folder(run_id):
+    return os.path.join(BASE, run_id)
+
+
+def claim(run_id, who):
+    """Exactly one of run and collect gets a run; that is what makes it run at most once."""
+    os.makedirs(folder(run_id), mode=0o700, exist_ok=True)
+    try:
+        handle = os.open(os.path.join(folder(run_id), "claim"),
+                         os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        return False
+    with os.fdopen(handle, "w") as file:
+        file.write(who + "\n")
+        file.flush()
+        os.fsync(file.fileno())
+    return True
+
+
+def claimed_by(run_id):
+    with open(os.path.join(folder(run_id), "claim"), encoding="ascii") as file:
+        return file.read().strip()
+
+
+def write_result(run_id, **result):
+    path = os.path.join(folder(run_id), "result")
+    with open(path + ".new", "w", encoding="ascii") as file:
+        json.dump(result, file)
+        file.flush()
+        os.fsync(file.fileno())
+    os.replace(path + ".new", path)
+
+
+def clean():
+    for name in os.listdir(BASE):
+        path = folder(name)
+        if os.path.isdir(path) and time.time() - os.stat(path).st_mtime > KEEP:
+            shutil.rmtree(path, ignore_errors=True)
+
+
+def own_sha256():
+    with open(os.path.abspath(__file__), "rb") as file:
+        return hashlib.sha256(file.read()).hexdigest()
+
+
+def answer(header, out=b"", err=b""):
+    header.update(stdout=len(out), stderr=len(err), helper=own_sha256())
+    sys.stdout.buffer.write(json.dumps(header).encode() + b"\n" + out + err)
+    sys.stdout.buffer.flush()
+
+
+def start_unit(run_id, seconds):
+    """Start the script as pam-ID.service. Returns an error text, or None."""
+    place = folder(run_id)
+    script = os.path.join(place, "script")
+    with open(script, "rb") as file:
+        direct = file.read(2) == b"#!"
+    command = [script] if direct else ["/bin/bash", script]
+    result = subprocess.run([
+        "systemd-run", "--quiet", "--collect", f"--unit=pam-{run_id}",
+        f"--description=pam request {run_id}", "--service-type=exec",
+        "--working-directory=/root", "--setenv=HOME=/root", "--setenv=LC_ALL=C.UTF-8",
+        "-p", f"RuntimeMaxSec={seconds}", "-p", "TimeoutStopSec=30",
+        "-p", f"StandardOutput=file:{place}/out", "-p", f"StandardError=file:{place}/err",
+        "-p", f"ExecStopPost=/usr/local/sbin/pam-target note {run_id}",
+        *command], capture_output=True, text=True, check=False)
+    return None if result.returncode == 0 else (result.stderr.strip() or "systemd-run failed")
+
+
+def unit_alive(run_id):
+    state = subprocess.run(["systemctl", "show", "-p", "ActiveState", "--value",
+                            f"pam-{run_id}.service"], capture_output=True, text=True, check=False)
+    return state.stdout.strip() in ("active", "activating", "deactivating", "reloading")
+
+
+def follow(run_id):
+    """Wait for the end of a run and answer with its result."""
+    path, missing = os.path.join(folder(run_id), "result"), 0.0
+    while not os.path.exists(path):
+        time.sleep(0.2)
+        missing = 0.0 if unit_alive(run_id) else missing + 0.2
+        if missing > LOST_AFTER:
+            answer({"state": "lost"})
+            return
+    with open(path, encoding="ascii") as file:
+        result = json.load(file)
+    streams = []
+    for name in ("out", "err"):
+        try:
+            with open(os.path.join(folder(run_id), name), "rb") as file:
+                content = file.read(OUTPUT_BYTES + 1)
+        except FileNotFoundError:
+            content = b""
+        if len(content) > OUTPUT_BYTES:
+            content, result["truncated"] = content[:OUTPUT_BYTES], True
+        streams.append(content)
+    answer(result, *streams)
+
+
+def run(run_id, sha256, seconds):
+    sys.stdout.buffer.write(b"READY\n")     # the script is sent only after this line
+    sys.stdout.buffer.flush()
+    script = sys.stdin.buffer.read(SCRIPT_BYTES + 1)
+    if len(script) > SCRIPT_BYTES:
+        answer({"state": "refused", "detail": "the script is too large"})
+        return
+    if hashlib.sha256(script).hexdigest() != sha256:
+        answer({"state": "refused", "detail": "the SHA-256 of the script is wrong"})
+        return
+    clean()
+    if not claim(run_id, "run"):
+        answer({"state": "refused", "detail": "this request was used already"})
+        return
+    handle = os.open(os.path.join(folder(run_id), "script"),
+                     os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o700)
+    with os.fdopen(handle, "wb") as file:
+        file.write(script)
+    error = start_unit(run_id, seconds)
+    if error:
+        write_result(run_id, state="refused", detail=error[:300])
+    follow(run_id)
+
+
+def collect(run_id):
+    if claim(run_id, "collect") or claimed_by(run_id) != "run":
+        answer({"state": "never started"})
+        return
+    follow(run_id)
+
+
+def note(run_id):
+    """ExecStopPost: systemd tells how the script ended."""
+    if os.path.exists(os.path.join(folder(run_id), "result")):
+        return
+    result, code = os.environ.get("SERVICE_RESULT", ""), os.environ.get("EXIT_CODE", "")
+    status = os.environ.get("EXIT_STATUS", "")
+    if result == "timeout":
+        write_result(run_id, state="timeout")
+    elif code == "exited" and status.isdigit():
+        write_result(run_id, state="done", exit=int(status))
+    elif code in ("killed", "dumped"):
+        number = getattr(signal, "SIG" + status.removeprefix("SIG"), 0)
+        write_result(run_id, state="done", exit=128 + int(number))
+    else:
+        write_result(run_id, state="refused", detail=f"the script did not start ({result[:40]})")
+
+
+def deployed():
+    try:
+        with open(os.path.join(BASE, "deployed"), encoding="ascii") as file:
+            commit = file.read(200).strip()
+    except (OSError, ValueError):
+        commit = ""
+    answer({"state": "done", "exit": 0, "commit": commit})
+
+
+def main(arguments):
+    os.umask(0o077)
+    os.makedirs(BASE, mode=0o700, exist_ok=True)
+    line = " ".join(arguments)
+    run_id = r"([0-9]{1,9}-[0-9a-f]{8})"
+    if match := re.fullmatch(rf"run {run_id} ([0-9a-f]{{64}}) ([0-9]{{1,5}})", line):
+        run(*match.groups())
+    elif match := re.fullmatch(rf"collect {run_id}", line):
+        collect(match[1])
+    elif match := re.fullmatch(rf"note {run_id}", line):
+        note(match[1])
+    elif line == "deployed":
+        deployed()
+    else:
+        print("usage: see the head of pam-target", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

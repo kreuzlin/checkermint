@@ -1,0 +1,43 @@
+#!/bin/bash
+# The fixed commands of this server (docs/deployment.md, section 4), installed as
+# /usr/local/bin/<name>. claude may run exactly these, as the service account
+# (/etc/sudoers.d/<name>); there are no others and no free arguments.
+#
+#   <name> status           the state as JSON: version, containers, backups
+#   <name> update           the newest version of the site now, also after a rollback
+#   <name> rollback         back to the version before; automatic updates stop
+#   <name> restore-test     restore the newest backup into a throwaway container
+#   <name> logs <container> the last 2000 lines of a container; site.sh names them
+set -euo pipefail
+command=$(basename "$(readlink -f "$0")")
+lib=/usr/local/lib/$command
+logs=()
+# shellcheck source=SCRIPTDIR/../site.sh
+. "$lib/site.sh"
+known=no
+for words in status update rollback restore-test "${logs[@]/#/logs }"; do
+  # Word by word: one argument "logs web" is not the two words.
+  if [ "$*" = "$words" ] && [ "$#" = "$(wc -w <<<"$words")" ]; then known=yes; fi
+done
+if [ "$known" = no ]; then
+  sed -n "2,/^set /{/^#/{s/^# \{0,1\}//;s/<name>/$command/g;p}}" "$0" >&2
+  echo "Containers: ${logs[*]}" >&2
+  exit 2
+fi
+if [ "$(id -un)" != "$service" ]; then
+  exec sudo -n -u "$service" "/usr/local/bin/$command" "$@"
+fi
+# shellcheck source=SCRIPTDIR/common.sh
+. "$lib/common.sh"
+# The output also goes to the journal, where automatic deploys write too. The
+# command does not depend on who reads the output.
+noted() {
+  "$@" 2>&1 </dev/null | (trap '' PIPE; tee -p >(exec logger -t "$name-update"))
+}
+case "$1" in
+  status) exec "$LIB/status.py" ;;
+  update) noted "$LIB/update.sh" ;;
+  rollback) noted "$LIB/rollback.sh" ;;
+  restore-test) exec timeout -k 60 1200 "$LIB/restore-test.sh" </dev/null ;;
+  logs) compose logs --no-color --timestamps --tail 2000 "$2" </dev/null ;;
+esac

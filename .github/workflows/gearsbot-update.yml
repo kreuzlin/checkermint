@@ -110,7 +110,7 @@ jobs:
             cat /tmp/bundle.log /tmp/build.log 2>/dev/null
             echo '```'
             echo
-            echo "After the merge: deploy as usual (\`scripts/deploy.sh\` pulls the new \`checkermint-sim\` image). If challenges changed, run \`import_gearsbot_challenges --dry-run\` (ADR 0021)."
+            echo "After the merge: the new \`checkermint-sim\` image goes live by itself. If challenges changed, the import is run again (docs/deployment.md, section 4; ADR 0021)."
           } >> /tmp/body.md
           today=$(date +%Y-%m-%d)
           sed -i "s|^_Last updated: .*_\$|_Last updated: $today (PR \"Update GearsBot to $short\")_|" docs/STATUS.md

@@ -33,7 +33,7 @@ jobs:
         image:
           - ghcr.io/kreuzlin/checkermint:latest
           - ghcr.io/kreuzlin/checkermint-sim:latest
-          # Same tag as compose.prod.yaml; keep both in step.
+          # Same tag as server/app/compose.yaml; keep both in step.
           - caddy:2.11
 
     steps:
