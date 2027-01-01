@@ -116,11 +116,10 @@ jobs:
       - name: Bundle matches the pin
         run: python3 sim/gears/check.py verify /tmp/gears
 
-  # The production Caddyfile must load with the Caddy version of
-  # compose.prod.yaml (e.g. after a Caddy upgrade). Placeholder addresses,
-  # no certificates: only parsing and adapting are checked.
-  caddy:
-    name: Caddy config
+  # What runs the site (server/): the scripts, the rules for sudo, the Compose file,
+  # and the Caddyfile with the Caddy version of the Compose file. Made-up values.
+  server:
+    name: Server files
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -128,19 +127,29 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Validate deploy/Caddyfile
+      - name: Scripts
+        run: >-
+          shellcheck -x server/setup.sh server/site.sh server/access/access.sh
+          server/more.sh server/app/*.sh server/app/command
+          server/git/*.sh server/git/command tools/rehearsal/*.sh
+
+      - name: Rules for sudo
+        run: for file in server/sudo/*; do sudo visudo -cf "$file"; done
+
+      - name: Compose files
         run: |
-          image=$(sed -n 's/^    image: \(caddy:.*\)$/\1/p' compose.prod.yaml)
+          sed "s#/etc/checkermint/env#$PWD/.env.example#" server/app/compose.yaml |
+            docker compose --env-file .env.example -f - config -q
+          FORGEJO_SECRET_KEY=x FORGEJO_INTERNAL_TOKEN=x docker compose -f server/git/compose.yaml config -q
+
+      - name: Caddyfile
+        run: |
+          image=$(sed -n 's/^    image: \(caddy:.*\)$/\1/p' server/app/compose.yaml)
           echo "Caddy image: $image"
           test -n "$image"
-          docker run --rm \
-            -e SITE_ADDRESS=example.test \
-            -e REDIRECT_ADDRESSES=www.example.test \
-            -e SIM_ADDRESS=sim.example.test \
-            -e GIT_ADDRESS=git.example.test \
-            -e UPLOAD_MAX_REQUEST_MB=100 \
-            -v "$PWD/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" \
-            -v "$PWD/deploy/caddy.d:/etc/caddy/caddy.d:ro" \
+          . server/site.sh
+          docker run --rm "${caddy_test[@]/#/--env=}" \
+            -v "$PWD/server/app/Caddyfile:/etc/caddy/Caddyfile:ro" \
             "$image" caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 
   # Runs at the same time as the tests (#118): on pull requests it checks

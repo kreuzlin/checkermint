@@ -1,0 +1,13 @@
+# The fixed commands of claude on this server, one by one: these arguments and no
+# others, as checkermint-run, never as root. Installed as /etc/sudoers.d/checkermint.
+claude ALL=(checkermint-run) NOPASSWD: /usr/local/bin/checkermint status
+claude ALL=(checkermint-run) NOPASSWD: /usr/local/bin/checkermint update
+claude ALL=(checkermint-run) NOPASSWD: /usr/local/bin/checkermint rollback
+claude ALL=(checkermint-run) NOPASSWD: /usr/local/bin/checkermint restore-test
+claude ALL=(checkermint-run) NOPASSWD: /usr/local/bin/checkermint logs web
+claude ALL=(checkermint-run) NOPASSWD: /usr/local/bin/checkermint logs caddy
+claude ALL=(checkermint-run) NOPASSWD: /usr/local/bin/checkermint logs sim
+claude ALL=(checkermint-run) NOPASSWD: /usr/local/bin/checkermint logs db
+claude ALL=(checkermint-run) NOPASSWD: /usr/local/bin/checkermint-git status
+claude ALL=(checkermint-run) NOPASSWD: /usr/local/bin/checkermint-git restore-test
+claude ALL=(checkermint-run) NOPASSWD: /usr/local/bin/checkermint-git logs

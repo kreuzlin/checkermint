@@ -14,7 +14,8 @@ docs
 .DS_Store
 design
 scripts
-deploy
+server
+tools
 .claude
 # GearsBot packaging: built as its own image (sim/gears/Dockerfile).
 sim

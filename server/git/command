@@ -1,0 +1,23 @@
+#!/bin/bash
+# The fixed commands for Forgejo (docs/deployment.md, section 10), installed as
+# /usr/local/bin/checkermint-git. claude may run exactly these, as checkermint-run
+# (/etc/sudoers.d/checkermint); there are no others and no free arguments.
+#
+#   checkermint-git status          the state as JSON: image, container, backups
+#   checkermint-git restore-test    restore the newest backup into a throwaway Forgejo
+#   checkermint-git logs            the last 2000 lines of its log
+set -euo pipefail
+case "$*" in
+  status | restore-test | logs) ;;
+  *) sed -n '2,/^set /{/^#/s/^# \{0,1\}//p}' "$0" >&2; exit 2 ;;
+esac
+if [ "$(id -un)" != checkermint-run ]; then
+  exec sudo -n -u checkermint-run /usr/local/bin/checkermint-git "$@"
+fi
+# shellcheck source=SCRIPTDIR/common.sh
+. /usr/local/lib/checkermint-git/common.sh
+case "$1" in
+  status) exec "$LIB/status.py" ;;
+  restore-test) exec timeout -k 60 1200 "$LIB/restore-test.sh" </dev/null ;;
+  logs) compose logs --no-color --timestamps --tail 2000 forgejo </dev/null ;;
+esac

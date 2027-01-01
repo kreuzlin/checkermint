@@ -1,7 +1,7 @@
 # Dependabot opens pull requests for new versions. Small updates (patch and
 # minor versions of the same major, only the files that belong to them, all
-# checks green) are merged without asking and installed with
-# scripts/deploy.sh; everything else waits for the maintainer (CLAUDE.md,
+# checks green) are merged without asking and go live by
+# themselves; everything else waits for the maintainer (CLAUDE.md,
 # "Dependency updates"). A new version is proposed only 3 days after its
 # release (cooldown); security updates do not wait.
 
@@ -55,9 +55,11 @@ updates:
       - dependency-name: python
         update-types: [version-update:semver-major, version-update:semver-minor]
 
-  # Images in compose.yaml and compose.prod.yaml (postgres, caddy).
+  # Images in compose.yaml (postgres), server/app/compose.yaml (postgres, caddy) and
+  # server/git/compose.yaml (Forgejo). The last two are installed with a deploy of
+  # the machine (ADR 0025).
   - package-ecosystem: docker-compose
-    directory: /
+    directories: ["/", "/server/app", "/server/git"]
     schedule:
       interval: weekly
       day: monday
@@ -68,3 +70,9 @@ updates:
       # A PostgreSQL major upgrade needs a dump and restore.
       - dependency-name: postgres
         update-types: [version-update:semver-major]
+      # Forgejo stays on its LTS line; the next one is a planned upgrade.
+      - dependency-name: forgejo/forgejo
+        update-types: [version-update:semver-major]
+      # 15.0.15 does not start here (kreuzlin/checkermint-git#23).
+      - dependency-name: forgejo/forgejo
+        versions: ["15.0.15", "15.0.15-rootless"]

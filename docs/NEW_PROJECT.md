@@ -59,9 +59,9 @@ the placeholder replacement below.
 | `{{PROJECT_SHORT_NAME}}` | Short name for titles and admin | settings |
 | `{{SITE_DESCRIPTION}}` | Default meta description (1–2 sentences) | settings |
 | `{{LIVE_URL}}` | `https://example.ch` (no trailing slash) | CLAUDE.md, `/start`, docs |
-| `{{GITHUB_REPO}}` | `owner/name`, **lower case** | `compose.prod.yaml`, docs |
-| `{{PROJECT_SLUG}}` | `name` (directory `/srv/<slug>` on the server) | CLAUDE.md, docs |
-| `{{SSH_TARGET}}` | `deploy@<server-ip or host name>` | CLAUDE.md, docs |
+| `{{GITHUB_REPO}}` | `owner/name`, **lower case** | `server/app/compose.yaml`, docs |
+| `{{PROJECT_SLUG}}` | `name` (folders and fixed command on the server) | CLAUDE.md, docs |
+| `{{SSH_TARGET}}` | `claude@<server-ip or host name>` | CLAUDE.md, docs |
 
 On a branch (e.g. `chore/setup-project`):
 
@@ -74,7 +74,7 @@ grep -rlE '\{\{[A-Z_]+\}\}' --exclude-dir=.git --exclude-dir=.venv --exclude=NEW
       -e 's|{{LIVE_URL}}|https://…|g' \
       -e 's|{{GITHUB_REPO}}|owner/name|g' \
       -e 's|{{PROJECT_SLUG}}|name|g' \
-      -e 's|{{SSH_TARGET}}|deploy@…|g'
+      -e 's|{{SSH_TARGET}}|claude@…|g'
 grep -rnE '\{\{[A-Z_]+\}\}' --exclude-dir=.git --exclude-dir=.venv --exclude=NEW_PROJECT.md .   # must print nothing
 ```
 
@@ -103,13 +103,11 @@ Then by hand:
       close to the visitors; SSH public key added at creation (no password
       login)
 - [ ] UpCloud backups: daily, scheduled **after** the 02:00 dump of
-      `scripts/backup-db.sh` (ADR 0008); retention noted in `docs/STATUS.md`
+      `server/app/backup.sh` (ADR 0008); retention noted in `docs/STATUS.md`
 - [ ] Server set up according to [`deployment.md`](deployment.md), sections
-      1, 3 and 5 (updates, swap, firewall, user `deploy`, SSH hardening,
-      Docker, `.env`, cron)
-- [ ] `ssh deploy@<server>` works from the maintainer's machine without a
-      password prompt (Claude Code deploys through it)
-- [ ] Production `.env` stored in the password manager (ADR 0007)
+      1 and 3 (updates, swap, firewall, Docker, settings, `server/setup.sh`)
+- [ ] `linard` logs in and becomes root, `claude` runs `<name> status`
+- [ ] Production settings (`/etc/<name>/env`) stored in the password manager (ADR 0007)
 - [ ] IP addresses and access noted in the project's `docs/STATUS.md`
 
 ## 5. DNS
@@ -122,12 +120,12 @@ Then by hand:
 - [ ] `MX`, `SPF`, `DKIM`, `DMARC` untouched
 - [ ] Check at the authoritative name servers with `dig`, then set
       `SITE_ADDRESS` (Caddy gets the certificate automatically)
-- [ ] Go-live: deployment.md, sections 8 and 9
+- [ ] Go-live: deployment.md, section 9
 
 ## 6. Mail
 
 - [ ] Own mailbox for the website as sender (e.g. `website@<domain>`); SMTP
-      credentials only in the server `.env`
+      credentials only in the settings on the server
 - [ ] Outbound SMTP from the server allowed on the chosen port (465 or 587);
       some hosters block it for new accounts
 - [ ] SPF includes the mail provider; enable **DKIM**; add a **DMARC** record

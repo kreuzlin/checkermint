@@ -103,7 +103,7 @@ Overview of how the project is built and run. Decisions and their rationale:
   limits per file: `UPLOAD_MAX_PHOTO_MB` (15) and `UPLOAD_MAX_FILE_MB`
   (20) from `.env`. Caddy limits the whole request
   (`UPLOAD_MAX_REQUEST_MB`, default 100, `request_body` in
-  `deploy/Caddyfile`, German 413 message); the startup check
+  `server/app/Caddyfile`, German 413 message); the startup check
   `submissions.W001` warns if it is smaller than a file limit.
 - Version switch (#26, ADR 0015): if the attempt pins an older version than
   the latest published one, the task page and the form show "Es gibt eine
@@ -326,8 +326,8 @@ Browser ──HTTPS──▶ caddy ──▶ web (Gunicorn + Django, WhiteNoise 
   an access check (ADR 0009) – never from a public `/media/` URL.
 - **db**: PostgreSQL 18, data in the `postgres_data` volume.
 - **forgejo** (not part of this Compose project): the club's Git server
-  (ADR 0023, repository `kreuzlin/checkermint-git`, checkout
-  `/srv/checkermint-git`). Only `caddy` is attached to the external network
+  (ADR 0023, repository `kreuzlin/checkermint-git`; what runs it is in
+  `server/git/`). Only `caddy` is attached to the external network
   `forgejo-proxy` and proxies `GIT_ADDRESS` to `forgejo:3000`; Forgejo has
   no access to `web`, `db` or the volumes. Checkermint does not depend on
   it (ADR 0023).
@@ -353,11 +353,16 @@ Browser ──HTTPS──▶ caddy ──▶ web (Gunicorn + Django, WhiteNoise 
    tested merge result is exactly what lands) → CI builds and pushes
    `ghcr.io/kreuzlin/checkermint:latest` and `:sha-<commit>`; the tests are
    not run a second time (#119).
-3. `scripts/deploy.sh` on the server pulls the image, runs migrations and
-   restarts the containers.
+3. Within a minute the server pulls the image itself, runs migrations, starts
+   the containers that changed and checks the site; if that fails, the version
+   before comes back.
+
+What runs the site and Forgejo (Compose files, Caddyfile, scripts, jobs, accounts) is
+in `server/` and is installed only with `pam deploy checkermint`, approved by the
+maintainer (ADR 0025, [`deployment.md`](deployment.md)).
 
 ## Backups
 
-Nightly `pg_dump` and a tar copy of the media volume (`scripts/backup.sh`,
+Nightly `pg_dump` and a tar copy of the media volume (`server/app/backup.sh`,
 ADR 0017) followed by the UpCloud disk backup (ADR 0008).
-`scripts/test-restore.sh` checks that both can be restored.
+`checkermint restore-test` checks that both can be restored.

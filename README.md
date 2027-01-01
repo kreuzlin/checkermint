@@ -33,8 +33,8 @@ Rationale: see [`docs/decisions/`](docs/decisions/).
   the running build)
 - Settings from environment variables (`.env.example`), WhiteNoise for static
   files, secure cookies in production
-- `compose.yaml` (development), `compose.prod.yaml` + `deploy/Caddyfile`
-  (production), `scripts/deploy.sh`, `scripts/backup.sh`, `scripts/test-restore.sh`
+- `compose.yaml` (development), `server/` (production: Compose files, Caddyfile,
+  scripts, jobs, accounts, Forgejo; ADR 0025)
 - CI: Ruff, Django checks, missing migrations, tests on PostgreSQL, image
   build; push to GHCR from `main` (not from the template repository itself)
 

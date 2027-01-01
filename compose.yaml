@@ -1,4 +1,4 @@
-# Local development setup. Production: compose.prod.yaml (Caddy + GHCR image).
+# Local development setup. Production: server/app/compose.yaml (Caddy + GHCR image).
 
 services:
   db:

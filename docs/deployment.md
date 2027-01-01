@@ -1,19 +1,46 @@
 # Deployment and operations
 
-How the production server runs https://checkermint.ch. Architecture and rationale:
-[`architecture.md`](architecture.md), ADRs 0005–0008. Placeholders in
-examples: `<server-ip>`, `<domain>`.
+How the production server runs https://checkermint.ch and the club's
+Forgejo (section 10). Architecture and rationale: [`architecture.md`](architecture.md), ADRs 0005–0008
+and 0025. Placeholders in examples: `<domain>`.
 
 ## Overview
 
-- UpCloud server, Ubuntu 26.04 LTS, Docker Engine with the Compose plugin.
-- Repo checkout in `/srv/checkermint` (public repo, no credentials
-  needed). It provides `compose.prod.yaml`, `deploy/Caddyfile` and the
-  scripts; the app itself comes as an image from GHCR.
-- `.env` in `/srv/checkermint` holds all secrets (mode `600`, never
-  committed).
-- Containers: `db` (PostgreSQL 18), `web` (Gunicorn), `caddy` (HTTPS, `caddy:2.11`),
-  `sim` (GearsBot simulator, static files, ADR 0019).
+**Code and machine are two things** (ADR 0025):
+
+| | Code: the site | Machine: what runs it |
+|---|---|---|
+| What | the image from GHCR, built by CI from `main` | everything in `server/`: Compose file, Caddyfile, scripts, jobs, SSH, accounts; also packages and settings |
+| How it gets there | by itself within a minute after CI (section 4) | `pam deploy checkermint`, approved by the maintainer (section 5) |
+| Who decides | the merge to `main` | the maintainer, for each change |
+
+On the server (UpCloud, Ubuntu 26.04 LTS, Docker Engine with the Compose
+plugin) there is no checkout of this repository:
+
+| Path | What |
+|---|---|
+| `/usr/local/lib/checkermint/` | Compose file, Caddyfile and scripts (`server/app/`), owned by root |
+| `/usr/local/bin/checkermint` | the fixed commands (section 4) |
+| `/etc/cron.d/checkermint`, `/etc/sudoers.d/checkermint` | the jobs and who may run the fixed commands |
+| `/etc/checkermint/env` | the settings and all secrets, for root and the service account only |
+| `/var/lib/checkermint/` | state: the pinned build, the versions that were live, the dumps and `media.tar` in `backups/` |
+| the same with `checkermint-git` | Forgejo (section 10) |
+
+Containers: `db` (PostgreSQL 18), `web` (Gunicorn), `caddy` (HTTPS), `sim` (GearsBot
+simulator, static files, ADR 0019); Forgejo is a Compose project of its own (section 10). None of
+them runs as root; all run without capabilities (Caddy keeps the one for the
+ports 80 and 443), with a read-only image and `no-new-privileges`, and mount
+nothing of the server but the Caddyfile.
+
+Accounts:
+
+| Account | For | Rights |
+|---|---|---|
+| `linard` | the maintainer | SSH key in the security chip of the Mac, a finger for every use; `sudo` |
+| `claude` | Claude Code | SSH key; reads logs, runs the fixed commands; no `sudo`, no Docker |
+| `deploy` | the maintainer's key for new servers | SSH key; `sudo`; no Docker; stays for now |
+| `checkermint-run` | the jobs and the containers | no login; the group `docker` |
+| `root` | `pam` | only with a certificate for a single approved command |
 
 ## 1. Server setup (once)
 
@@ -24,13 +51,6 @@ As root on a fresh server:
 apt update && apt upgrade -y
 apt install -y ufw unattended-upgrades git ca-certificates curl
 # reboot if /var/run/reboot-required exists
-
-# Reboot automatically at 05:00 when an update requires it (kernel, libc),
-# as on the vrobot server
-cat > /etc/apt/apt.conf.d/52unattended-upgrades-local <<'EOF'
-Unattended-Upgrade::Automatic-Reboot "true";
-Unattended-Upgrade::Automatic-Reboot-Time "05:00";
-EOF
 
 # Time zone (cron times below are Swiss time)
 timedatectl set-timezone Europe/Zurich
@@ -43,34 +63,13 @@ echo "vm.swappiness=10" > /etc/sysctl.d/99-swappiness.conf && sysctl -p /etc/sys
 # Firewall
 ufw allow OpenSSH && ufw allow 80/tcp && ufw allow 443/tcp && ufw allow 443/udp
 ufw enable
-
-# Admin user with SSH key login (copies root's authorized_keys).
-# No password, so sudo without password – the docker group is
-# root-equivalent anyway.
-adduser --disabled-password --gecos "" deploy
-usermod -aG sudo deploy
-echo "deploy ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/deploy && chmod 440 /etc/sudoers.d/deploy
-rsync --archive --chown=deploy:deploy ~/.ssh /home/deploy
 ```
 
 Docker publishes ports past `ufw`; only Caddy publishes ports (80/443), so
 this is fine – never publish the database or `web`.
 
-SSH hardening: first check that `ssh deploy@<server-ip>` and `sudo -n true`
-work in a second session. Then create
-`/etc/ssh/sshd_config.d/00-hardening.conf` (the `00-` prefix matters: sshd
-uses the first value it reads, and `50-cloud-init.conf` may enable
-passwords), run `sshd -t && systemctl reload ssh` and verify with `sshd -T`:
-
-```
-PermitRootLogin no
-PasswordAuthentication no
-KbdInteractiveAuthentication no
-```
-
-From now on log in as `deploy`. Install Docker Engine from Docker's apt
-repository (docs.docker.com, "Install Docker Engine on Ubuntu"), then
-`usermod -aG docker deploy` and limit container log size in
+Install Docker Engine from Docker's apt repository (docs.docker.com, "Install
+Docker Engine on Ubuntu") and limit the size of the container logs in
 `/etc/docker/daemon.json`, then `systemctl restart docker`:
 
 ```json
@@ -79,6 +78,17 @@ repository (docs.docker.com, "Install Docker Engine on Ubuntu"), then
   "log-opts": {"max-size": "10m", "max-file": "5"}
 }
 ```
+
+Reboot by itself at 05:00 when an update needs it (kernel, libc):
+
+```bash
+cat > /etc/apt/apt.conf.d/52unattended-upgrades-local <<'EOF'
+Unattended-Upgrade::Automatic-Reboot "true";
+Unattended-Upgrade::Automatic-Reboot-Time "05:00";
+EOF
+```
+
+The accounts and the SSH settings come with `server/setup.sh` (section 3).
 
 ## 2. DNS
 
@@ -103,16 +113,15 @@ dig +short <domain> AAAA @<authoritative-name-server>
 
 ## 3. First deployment
 
-As `deploy`:
+As root, once, with the keys of the new server's users in `server/access/`:
 
 ```bash
-sudo mkdir -p /srv/checkermint && sudo chown deploy:deploy /srv/checkermint
-git clone https://github.com/kreuzlin/checkermint.git /srv/checkermint
-cd /srv/checkermint
-cp .env.example .env && chmod 600 .env
+install -d -m 755 /etc/checkermint
+git clone https://github.com/kreuzlin/checkermint.git /root/checkermint
+install -m 640 /root/checkermint/.env.example /etc/checkermint/env
 ```
 
-Edit `.env` for production:
+Edit `/etc/checkermint/env` for production:
 
 | Variable | Value |
 |---|---|
@@ -122,14 +131,16 @@ Edit `.env` for production:
 | `CSRF_TRUSTED_ORIGINS` | `https://<domain>` |
 | `SITE_ADDRESS` | `<domain>` (`:80` for a test on the IP, see below) |
 | `REDIRECT_ADDRESSES` | e.g. `www.<domain>`, or empty |
+| `SIM_ADDRESS`, `SIMULATOR_URL`, `GIT_ADDRESS` | host names of the simulator and of Forgejo |
 | `POSTGRES_PASSWORD` | new random password, same in `DATABASE_URL` |
 | `EMAIL_*`, `DEFAULT_FROM_EMAIL` | SMTP server and the website's own mailbox |
+| `DEPLOY_ALERT_RECIPIENTS` | who gets a mail when a deploy fails; empty = only the log |
 
 Secrets are entered on the server by the maintainer, never passed through
 chat, issues or the repo. Put passwords in **single quotes**
 (`EMAIL_HOST_PASSWORD='...'`): Docker Compose interpolates `$` in unquoted
 values. A password can be written without echoing it, e.g. with
-`read -rsp "Passwort: " PW` and a small script that updates `.env`.
+the script under "New secrets".
 
 **Before DNS points to the server**, test over plain HTTP on the IP: set
 `SITE_ADDRESS=:80`, leave `REDIRECT_ADDRESSES` empty and add the IP to
@@ -137,166 +148,159 @@ values. A password can be written without echoing it, e.g. with
 ACME challenge and can hit Let's Encrypt's rate limit for failed validations.
 Once the authoritative name servers answer with the new IP, set
 `SITE_ADDRESS=<domain>`, remove the IP from `ALLOWED_HOSTS` and recreate the
-containers (see "Changing `.env`"). Caddy obtains the certificate within
+containers (see "Changing the settings"). Caddy obtains the certificate within
 seconds.
 
 The GHCR image must be pullable: make the package public (GitHub → package
 settings → visibility) or `docker login ghcr.io` on the server with a
 read-only token.
 
-Then:
+Then check that no placeholder secret is left (the first command must print
+`0`), and only then install – PostgreSQL takes its password only when the
+database volume is first created:
 
 ```bash
-scripts/deploy.sh
-docker compose -f compose.prod.yaml exec web python manage.py createsuperuser
+grep -c change-me /etc/checkermint/env
+bash /root/checkermint/server/setup.sh     # accounts, files, jobs, containers
+sudo -u checkermint-run /usr/local/lib/checkermint/manage.sh createsuperuser
 ```
 
-Check `https://<domain>/`, log in to `/admin/`. Test email sending:
+The last step of `setup.sh` closes the ways the server came with and looks for
+others (`server/access/access.sh strip` and `audit`). It stops there, before taking
+anything away, until `linard` has logged in with the key and used `sudo` once: do
+that and run it again. Remove `/root/checkermint` afterwards: from then on the files
+come with section 5.
+
+Check `https://<domain>/`, log in to `/admin/`.
+
+Email: Hostpoint, `EMAIL_HOST=asmtp.mail.hostpoint.ch`, `EMAIL_PORT=465`,
+`EMAIL_USE_SSL=true`, user = the full mailbox address. Do not repeat failed logins
+many times: providers block accounts or IPs. Test email sending:
 
 ```bash
-docker compose -f compose.prod.yaml exec -T web python manage.py sendtestemail <address>
+sudo -u checkermint-run /usr/local/lib/checkermint/manage.sh sendtestemail <address>
 ```
 
-Hostpoint: `EMAIL_HOST=asmtp.mail.hostpoint.ch`, `EMAIL_PORT=465`,
-`EMAIL_USE_SSL=true`, user = the full mailbox address. To change the
-mailbox password later without it showing up anywhere (the value stays out
-of the shell history and the screen):
+### Changing the settings
 
-```bash
-read -rsp "Neues Passwort: " PW && echo && \
-  sed -i "s|^EMAIL_HOST_PASSWORD=.*|EMAIL_HOST_PASSWORD='$PW'|" .env && unset PW && \
-  docker compose -f compose.prod.yaml up -d --force-recreate web
-```
-
-The password must not contain `'` or `|`.
-
-### Changing `.env`
-
-`docker compose up -d` does not notice changes inside `.env`. Recreate the
-affected containers:
-
-```bash
-docker compose -f compose.prod.yaml up -d --force-recreate web    # Django settings
-docker compose -f compose.prod.yaml up -d --force-recreate caddy  # SITE_ADDRESS, REDIRECT_ADDRESSES, UPLOAD_MAX_REQUEST_MB
-```
+The settings in `/etc/checkermint/env` belong to the machine: the maintainer changes
+them as `linard` (`sudoedit /etc/checkermint/env`), or a script does through `pam`
+that holds no secret. Compose notices changed settings with the next deploy; at
+once with `checkermint update`.
 
 Upload limits: `UPLOAD_MAX_PHOTO_MB` and `UPLOAD_MAX_FILE_MB` (per file,
-Django, recreate `web`) and `UPLOAD_MAX_REQUEST_MB` (per request, Caddy,
-recreate `caddy` and `web`, which shows the value in help texts). All have
+Django) and `UPLOAD_MAX_REQUEST_MB` (per request, Caddy;
+`web` shows the value in help texts). All have
 defaults (15, 20, 100); `python manage.py check` warns (`submissions.W001`)
 if the request limit is smaller than a file limit. Too large requests get
 a 413 with a short German message from Caddy.
 
-## 4. Deploying updates
+### New secrets
 
-After a PR is merged, CI pushes a new image (`latest` and `sha-<commit>`).
-Wait until the CI run for the merge commit has pushed it
-(`gh run list --branch main --limit 1`), otherwise `latest` is still the
-previous build. Then:
+`sudo /usr/local/lib/checkermint/renew-secrets.sh`, run by the maintainer in a
+terminal (`ssh -t`), makes a new `SECRET_KEY` and a new database password on the
+server itself and asks, without showing it, for the password of the mailbox, which
+it tries at the mail server first (Enter keeps the present one). If the site does
+not answer with the new secrets, the old ones come back. Everyone signs in again
+afterwards. The `INTERNAL_TOKEN` of Forgejo is renewed too; its `SECRET_KEY` stays,
+because data in its database is encrypted with it.
+
+## 4. The site: updates and fixed commands
+
+Updates of the site are **automatic** (ADR 0025): after a merge, CI pushes a new
+image (`latest` and `sha-<commit>`), and within a minute the job `auto-update.sh
+web sim` (section 6) notices it and runs `deploy.sh`. Nobody approves it. Check that
+the site runs the new commit:
 
 ```bash
-ssh deploy@85.9.202.23 'cd /srv/checkermint && scripts/deploy.sh'
 curl -s https://checkermint.ch/version   # {"commit": "<sha>", "short": "<sha7>"}
 ```
 
 The commit is baked into the image by CI (`GIT_COMMIT` build arg →
 `APP_COMMIT`); locally built images report `dev`.
 
-`scripts/deploy.sh` (after the model of the vrobot server):
+`claude` runs these commands, exactly as they stand here, without any other
+argument (`server/sudo/commands`):
+
+| Command | What it does |
+|---|---|
+| `checkermint status` | one line of JSON: version, pinned build, running deploy or restore test, failed images, containers, installed state of `server/`, times and sizes of the dumps |
+| `checkermint update` | the newest version now; also ends a rollback |
+| `checkermint rollback` | the version that was live before; automatic updates of the site stop until `checkermint update` |
+| `checkermint restore-test` | section 7 |
+| `checkermint-git status`, `checkermint-git restore-test`, `checkermint-git logs` | Forgejo, section 10 |
+| `checkermint logs web`, `checkermint logs caddy`, `checkermint logs sim`, `checkermint logs db` | the last 2000 lines |
+
+`deploy.sh`, which all of them use:
 
 1. remembers the image of every running container (local tags
-   `checkermint-previous:<service>`, list in `.deploy-previous`),
-2. pulls the repo and the images, runs migrations and starts the containers
-   whose image changed,
+   `checkermint-previous:web`, `…:caddy`, `…:db`, `…:sim`; list in `deploy-previous`),
+2. pulls all images, runs migrations and starts the containers that changed; it
+   never fetches anything for the machine,
 3. checks the site through Caddy on the server itself: `/version` must report
-   the commit of the new web image and the home page must answer (up to
-   60 s),
-4. on success removes old images; if a step after the pull fails (database
-   start, migration, container start, site check) it **rolls back**: it
-   starts the remembered images again (exactly the state that ran before),
-   checks the site again, writes the failed images to `.deploy-failed` and
-   exits with 1. A failed `git pull` or image pull changes nothing.
+   the commit of the new web image and the home page and the
+   simulator must answer (up to 60 s),
+4. on success notes the commit in `live` and removes old images; if a step after
+   the pull fails (database start, migration, container start, site check) it
+   **rolls back** (below).
 
-A lock (`/tmp/checkermint-deploy.lock`) makes sure only one deploy runs at a
-time. `scripts/deploy.sh --rollback` goes back to the images that ran before
-the last deploy (all services, also Caddy), then checks the site.
+A lock makes sure only one deploy runs at a time.
 
-**Rollback test** (repeat after changes to `deploy.sh`): build a
-deliberately broken image from the running one and deploy it without
-pulling:
+`auto-update.sh` decides like Compose whether an image is new: it compares
+the container label `com.docker.compose.image` with
+`docker image inspect --platform <os/arch> -f '{{.Id}}' <tag>`, i.e. the
+manifest for the server's platform. It does not compare image IDs. With the
+containerd image store (Docker 29) the ID is the digest of the
+multi-platform index, and a registry can republish the index without
+changing the image for this platform. Compose then keeps the container while
+the IDs differ forever.
 
-```bash
-cd /srv/checkermint
-printf 'FROM ghcr.io/kreuzlin/checkermint:latest\nENV APP_COMMIT=rollback-test\nCMD ["sleep", "infinity"]\n' |
-  docker build -t ghcr.io/kreuzlin/checkermint:rollback-test -
-IMAGE_TAG=rollback-test DEPLOY_NO_PULL=1 scripts/deploy.sh   # ~1–2 min, exit 1
-curl -s https://checkermint.ch/version     # previous commit, site up
-cat .deploy-failed                 # the broken image
-docker rmi ghcr.io/kreuzlin/checkermint:rollback-test
-```
-
-The site is away for up to about 90 s during the test (the failed check
-and the rollback). Done on 2026-12-30: site away 75 s, then the previous
-commit again; the normal deploy afterwards 1 s. `scripts/deploy.sh
---rollback` was tested the same day after a normal deploy: back to the
-previous commit in 6 s, the site away about 1 s; forward again in 8 s.
-
-### Small dependency updates
-
-Dependabot PRs that are *small updates* (CLAUDE.md, "Small dependency
-updates": patch or minor versions of the same major, only the files that
-belong to them, all checks green and not older than 24 hours) are merged
-without asking, by the maintainer's automatic update job or by Claude; a new
-version is proposed 3 days after its release (`cooldown` in
-`.github/dependabot.yml`; security updates at once). Before the merge the
-newest backup (`backups/db-*.dump`) must be less than 24 hours old and no deploy or
-restore test (lock on `backups/`) may be running. After the merge and the
-image from CI, `scripts/deploy.sh` installs it; afterwards:
-
-1. `/version` shows the merge commit;
-2. the content of the site is there (the text the uptime check looks for);
-3. the log of `web` since the deploy has no new error (`Traceback`,
-   `ERROR`, `CRITICAL`, an answer 5xx).
-
-If `scripts/deploy.sh` rolled back by itself, the update counts as failed;
-if check 2 or 3 fails, `scripts/deploy.sh --rollback` starts the previous
-images again. Either way the same version is not installed again and no
-further update is merged until the cause is solved: then fix forward or
-revert the update in a PR and deploy as usual.
-
-**Rollback** to an earlier build (tested 2026-11-20, #50: about 10 seconds,
-`/version` shows the old commit):
+Log of the deploys, automatic ones (silent when nothing changed) and those of the
+fixed commands:
 
 ```bash
-sed -i "s|^IMAGE_TAG=.*|IMAGE_TAG=sha-<full commit>|" .env
-scripts/deploy.sh
-curl -s https://checkermint.ch/version
-# later, once the fix is merged and its image pushed:
-sed -i "s|^IMAGE_TAG=.*|IMAGE_TAG=latest|" .env
-scripts/deploy.sh
+journalctl -t checkermint-update --since "1 week ago"
 ```
 
-The **simulator** has its own image and tag: `SIM_IMAGE_TAG=sha-<full
-commit>` in `.env` rolls back only GearsBot (ghcr.io/kreuzlin/checkermint-sim
-gets a new `sha-…` only for merges that change `sim/`). Alternatively pin the
-old commit in `sim/gears/UPSTREAM` in a PR (ADR 0020).
+### Automatic rollback and alert mail
 
-After a **GearsBot update PR** (ADR 0020) is merged and deployed: if its
-report lists changed, added or removed challenges, re-run the import on the
-server – dry run first, the real run only with the maintainer's OK (it
-writes):
+If a deploy fails after the pull, `deploy.sh`:
 
-```bash
-docker compose -f compose.prod.yaml exec web python manage.py import_gearsbot_challenges --dry-run
-docker compose -f compose.prod.yaml exec web python manage.py import_gearsbot_challenges
-```
+- starts the remembered images again (exactly the state that ran before,
+  not another commit) and checks the site again,
+- writes the images that failed to `deploy-failed`; `auto-update.sh` does
+  not retry them, the next new image from CI is deployed normally,
+- mails `DEPLOY_ALERT_RECIPIENTS`, if the settings name any,
+  (`manage.py notify_deploy`, sent from the running web container):
+  - "Deploy fehlgeschlagen, alte Version wiederhergestellt": the old version
+    runs again, the site is up;
+  - "DRINGEND: Deploy fehlgeschlagen, Rollback hat nicht geklappt": the site
+    is still down, act now (`checkermint status`, `checkermint logs web`);
+  - "Deploy fehlgeschlagen: Image-Pull": nothing changed, `docker compose
+    pull` failed; the mail contains the last lines of the error message.
 
-Published versions are never changed; changed challenges get a new draft
-for the coaches ([`gearsbot-coaches.md`](gearsbot-coaches.md), section 4).
+  Network outages are mailed too. The same failure
+  is mailed only once; a successful deploy clears `deploy-failed` and the
+  mail marker `deploy-alert`. Not mailed: a failed pull in the check of
+  `auto-update.sh` itself (`compose pull --quiet web sim`, every minute) is only
+  logged (`auto-update: pull failed: …`), and the next run tries again.
 
-Every merge to `main` has an image `sha-<full commit>` on GHCR (docs-only
-merges too). `scripts/deploy.sh` also pulls the repo, so scripts and
-`compose.prod.yaml` stay at `main` – only the app image goes back.
+Limits: migrations are not rolled back (the old code then runs against the
+new schema; migrations should stay backwards compatible).
+
+After an automatic rollback: fix the cause in a PR; its new image is deployed
+automatically. To retry the same image, run `checkermint update` (it ignores
+`deploy-failed`).
+
+### Rollback by hand
+
+`checkermint rollback` goes back to the version that was live before this one: it pins
+the build `sha-<commit>` in the file `pin`, and automatic updates of the site stop
+until `checkermint update` takes the pin away.
+
+The **simulator** has its own image (ghcr.io/kreuzlin/checkermint-sim, a new one only
+for merges that change `sim/`). The rollback by hand leaves it as it is: pin the old
+commit in `sim/gears/UPSTREAM` in a PR (ADR 0020).
 
 Migrations are **not** rolled back. The old code then runs against the newer
 schema, which is fine for reading, but it can break writing: a column added
@@ -308,98 +312,165 @@ break new uploads. Before rolling back across a migration:
    `git diff --stat <old>..<new> -- '*/migrations/*'`.
 2. Only data and nullable columns added → rollback is safe.
 3. Otherwise prefer a fix forward (new PR), or restore the database dump
-   taken before the deploy (section 6) and accept losing what happened
-   since. Take a backup (`scripts/backup.sh`) before deploying a PR with
-   migrations once the site is productive.
+   taken before the deploy (section 7) and accept losing what happened
+   since. The newest nightly dump is the one before; a fresh one before a risky
+   migration is made through `pam run checkermint`
+   (`runuser -u checkermint-run -- /usr/local/lib/checkermint/backup.sh`).
 
-## 5. Scheduled jobs
+### Small dependency updates
 
-`crontab -e` as `deploy`:
+Dependabot PRs that are *small updates* (CLAUDE.md, "Small dependency
+updates": patch or minor versions of the same major, only the files that
+belong to them, all checks green and not older than 24 hours) are merged
+without asking, by the maintainer's automatic update job or by Claude; a new
+version is proposed 3 days after its release (`cooldown` in
+`.github/dependabot.yml`; security updates at once). Before the merge
+`checkermint status` must show a newest backup of less than 24 hours, no running
+deploy or restore test and no pinned build. The merge is installed automatically
+as above; afterwards:
 
-```cron
-# Database dump and media copy before the UpCloud backup, nightly 02:00
-0 2 * * * cd /srv/checkermint && scripts/backup.sh
+1. `/version` shows the merge commit;
+2. the content of the site is there (the text the uptime check looks for);
+3. the log of `web` since the deploy has no new error (`Traceback`,
+   `ERROR`, `CRITICAL`, an answer 5xx).
+
+If `deploy.sh` rolled back by itself, the update counts as failed. If check 2 or
+3 fails, `checkermint rollback` starts the previous build. Either way the same version
+is not installed again and no further update is merged until the cause is solved:
+then fix forward or revert the update in a PR and run `checkermint update`.
+
+An update that changes `server/` (an image in `server/app/compose.yaml`) is merged
+the same way, but it is live only after a deploy of the machine (section 5); the
+job asks for it.
+
+**One-off steps after a deploy** (a command of `manage.py`, files for the media
+volume) are listed in the PR and in `docs/STATUS.md`. `claude` has no command for
+them: they run through `pam run checkermint` with the maintainer's approval, or by the
+maintainer: `sudo -u checkermint-run /usr/local/lib/checkermint/manage.sh <command>`.
+
+After a **GearsBot update PR** (ADR 0020) is live: if its report lists changed, added
+or removed challenges, the import is run again that way, first with `--dry-run`:
+`manage.sh import_gearsbot_challenges --dry-run`, then without (it writes). Published
+versions are never changed; changed challenges get a new draft for the coaches
+([`gearsbot-coaches.md`](gearsbot-coaches.md), section 4).
+
+### Keeping images and the host up to date
+
+- **App image**: built by CI from `main` with every merge.
+- **`caddy:2.11`** and **`postgres:18`**: the daily run of `auto-update.sh`
+  pulls them, so Caddy 2.11.x patches and PostgreSQL 18.x minor updates
+  are applied automatically (PostgreSQL restarts for a few seconds).
+- **Host**: section 6.
+- **Dependabot PRs**: new minor/major versions arrive on Mondays; small updates
+  are merged without asking (above). PostgreSQL major upgrades need a dump and
+  restore (section 7) and are done deliberately.
+
+## 5. The machine: `pam deploy checkermint`
+
+Everything in `server/` is installed by `server/setup.sh`, which runs as root and
+only after the maintainer has approved it:
+
+```bash
+pam deploy checkermint --reason "what it is for and what it changes"   # main
+pam deploy checkermint <commit> --reason "..."                         # another commit, e.g. back
 ```
 
-Add project-specific jobs (e.g. deleting old form submissions) here and in
-`docs/STATUS.md`. After changing the time zone, `systemctl restart cron`.
-Schedule the UpCloud backup after the dump (ADR 0008).
+- Merging such a change to `main` does not install it. `checkermint status` shows the
+  installed state as `tree`; it must be the id of the folder on `main`:
+  `git rev-parse origin/main:server`.
+- `setup.sh` checks the Compose file and the Caddyfile before it changes anything,
+  installs what differs, starts the containers that changed and checks the site.
+  If the site does not answer, the files from before come back, and the deploy
+  fails. A second run changes nothing.
+- Single commands as root (packages, a look at a file): `pam run checkermint`.
+- The way back: `pam deploy checkermint <commit before>`.
+- Without `pam` the maintainer does the same as `linard` with `sudo`.
+
+**Rehearsal**: `tools/rehearsal/` starts a throwaway server in a container, with
+systemd and a Docker of its own; `setup.sh` there runs `server/` as it is in the
+working copy and measures how long the site is away, `try.sh` checks what `claude`
+may do and what not. Run it before every larger change of `server/`.
+
+The files that are the same on every web server of the maintainer (`setup.sh`,
+`access/`, `pam/`, the scripts in `app/`) are copies of a shared source and changed
+there first; what belongs to this site is in `server/site.sh`, `app/compose.yaml`,
+`app/Caddyfile`, `cron/`, `sudo/commands` and `ssh/01-only-these-users.conf`.
+
+## 6. Scheduled jobs
+
+`server/cron/checkermint`, installed as `/etc/cron.d/checkermint`, all as
+`checkermint-run`. Times: Europe/Zurich, the time zone of the server.
+
+| When | What | Log |
+|---|---|---|
+| every minute | `auto-update.sh web sim`: a new image of the site or the simulator | `journalctl -t checkermint-update` |
+| 05:30 | `auto-update.sh`: all images, after a possible reboot | `journalctl -t checkermint-update` |
+| 01:30 | `backup.sh` of Forgejo (section 10) | `journalctl -t checkermint-git-backup` |
+| 02:00 | `backup.sh`: database and uploaded files, before the UpCloud backup at 02:15 (ADR 0008) | `journalctl -t checkermint-backup` |
+
+After changing the time zone, `systemctl restart cron`.
 
 **Automatic reboot** (section 1): `unattended-upgrades` runs once a day
 (`apt-daily-upgrade.timer`, 06:00 plus up to 60 minutes). At the end of
 each of its runs, also one that installed nothing, it looks for
 `/var/run/reboot-required`; if the file exists, it schedules
 `shutdown -r 05:00`, so the reboot happens at the next 05:00, usually the
-following morning. That is after the Forgejo backup (01:30), the dump
+following morning. That is after the Forgejo backup (01:30), the backup
 (02:00) and the UpCloud backup. Docker starts all containers again
 (`restart: unless-stopped`, Checkermint and Forgejo). Check the setting
 with `apt-config dump | grep Automatic-Reboot`, a scheduled reboot with
 `shutdown --show`.
 
-## 6. Backups and restore
+## 7. Backups and restore
 
-`scripts/backup.sh` (cron, nightly, ADR 0017) writes to `backups/`
-(mode `600`, not in git):
+`backup.sh` (nightly, ADR 0017) writes to `/var/lib/checkermint/backups/`, readable for
+the service account only; names, times and sizes are visible:
 
-- `db-YYYY-MM-DD-HHMMSS.dump` – `pg_dump` custom format, the last 14 days
-  (`KEEP_DAYS`). The time of day keeps a manual run (e.g. before a risky
-  migration) from replacing the nightly dump of the same day; dumps from
-  before 2026-11-21 are named `db-YYYY-MM-DD.dump`.
-- `media.tar` – copy of the uploaded files from the Docker volume
-  `<project>_media` (mounted only into `web`, private, ADR 0009); only the
-  latest. Older states are in the UpCloud backups of the disk.
+- `db-YYYY-MM-DD-HHMMSS.dump`: `pg_dump` custom format, the last 14 days.
+- `media.tar`: copy of the uploaded files from the Docker volume `checkermint_media`
+  (mounted only into `web`, private, ADR 0009); only the latest. Older states are in
+  the UpCloud backups of the disk.
 
-**Restore test** (changes nothing on the live site):
+**Restore test** (changes nothing on the live site): `checkermint restore-test`.
 
-```bash
-scripts/backup.sh && scripts/test-restore.sh
-```
+It restores the newest dump into a throwaway PostgreSQL container (no network, at most
+256 MB of memory) and extracts `media.tar` into a temporary directory, then compares
+the rows of every table and the SHA-256 sum of every file with the running site.
+`django_session` is left out: a visit can start a session. The container and the
+temporary files are removed in every case. The last lines must read
+`Restore matches the live database: yes` and `Media matches the live site: yes`
+(exit code 0); differences are printed above them. Changes made since the backup show
+up as differences.
 
-It restores the latest dump into a throwaway PostgreSQL container (no
-network, at most 256 MB of memory) and extracts `media.tar` into a
-temporary directory, then compares rows per table and the SHA-256 sum of
-every file with the running site. `django_session` is left out: a visit can
-start a session. A dump and a `media.tar` can be given as arguments
-(`scripts/test-restore.sh <dump> <media.tar>`). The container and the
-temporary files are removed in every case, also after an error, Ctrl-C or
-a lost connection. The last
-lines must read `Database matches the live site: yes` and
-`Media matches the live site: yes` (exit code 0); differences are printed
-above them. Run it after changes to the backup and before the go-live.
-
-**Restore for real** (overwrites the live data – stop and think first,
-take a fresh `scripts/backup.sh` of the current state if it is worth
-keeping):
+**Restore for real** (overwrites the live data: stop and think first, make a fresh
+backup of the current state if it is worth keeping), as the maintainer with
+`sudo -u checkermint-run bash`:
 
 ```bash
+. /usr/local/lib/checkermint/common.sh
 # Database
-docker compose -f compose.prod.yaml exec -T db \
-  sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists' \
+compose exec -T db sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists' \
   < backups/db-YYYY-MM-DD-HHMMSS.dump
-
 # Uploaded files: empty the volume, then unpack the copy
-docker compose -f compose.prod.yaml exec -T web \
-  sh -c 'find /app/media -mindepth 1 -delete'
-docker compose -f compose.prod.yaml exec -T web tar -C /app/media -xf - \
-  < backups/media.tar
+compose exec -T web sh -c 'find /app/media -mindepth 1 -delete'
+compose exec -T web tar -C /app/media -xf - < backups/media.tar
 ```
 
-From an UpCloud backup: restore the disk (whole server) in the control
-panel, or attach the backup as an extra disk to a server and copy
-`/srv/checkermint/backups/` from it, then restore as above.
+From an UpCloud backup: restore the disk (whole server) in the control panel, or attach
+the backup as an extra disk to a server and copy `/var/lib/checkermint/backups/` from it,
+then restore as above.
 
-## 7. Logs and status
+## 8. Logs and status
 
-```bash
-docker compose -f compose.prod.yaml ps
-docker compose -f compose.prod.yaml logs --tail 100 web    # Django/Gunicorn
-docker compose -f compose.prod.yaml logs --tail 100 caddy  # access log, TLS
-```
+`checkermint status`, `checkermint logs web` (Django and Gunicorn), `checkermint logs caddy`
+(access log, TLS), `checkermint logs sim`, `checkermint logs db`; the jobs and the system: `journalctl`.
 
-## 8. Domain switch
+## 9. Domain switch and go-live
+
+### Domain switch
 
 Done for checkermint.ch on 2026-11-20 (first deploy). The site then runs
-but is not productive yet – that is section 9.
+but is not productive yet; that is the checklist below.
 
 1. DNS: point the main domain (and e.g. `www`) to the server; remove old
    `AAAA` records that point elsewhere. Do not touch mail records. If the
@@ -407,7 +478,7 @@ but is not productive yet – that is section 9.
    the provider may reset the records.
 2. Wait until the authoritative name servers answer with the new IP (`dig`,
    see section 2).
-3. Update `.env` and deploy:
+3. The maintainer changes the settings (section 3) and applies them:
 
    ```
    SITE_ADDRESS=<domain>
@@ -417,7 +488,7 @@ but is not productive yet – that is section 9.
    ```
 
    ```bash
-   scripts/deploy.sh   # recreates web and caddy with the new .env
+   checkermint update
    ```
 
 4. Check: `https://<domain>/` (200, `X-Robots-Tag: noindex, nofollow` –
@@ -427,7 +498,7 @@ but is not productive yet – that is section 9.
 5. Record the deploy in `docs/STATUS.md`. Caddy sends HSTS for one year
    (without subdomains) – from now on the domain must stay on HTTPS.
 
-## 9. Go-live checklist
+### Go-live checklist
 
 The app is **productive** once the maintainer says so: real participants
 get accounts and their data must be kept. Before that, go through this
@@ -436,8 +507,8 @@ issue are tracked there.
 
 **Operations**
 
-- [x] Server set up (section 1), domain switched (section 8), checks of
-  section 8 step 4 pass (2026-11-20).
+- [x] Server set up (section 1), domain switched, its checks
+  (step 4 above) pass (2026-11-20).
 - [ ] Email works (#3, #42): `sendtestemail` to an outside address
   arrives; a password reset email arrives and its link works; a
   notification about a submission reaches a coach. Not in spam.
@@ -446,9 +517,8 @@ issue are tracked there.
   inbox; the password reset works, its email landed in spam – accepted by
   the maintainer, common for reset emails. Still to try: the email to a
   participant after a review.)
-- [x] Backups: cron runs `scripts/backup.sh` at 02:00, UpCloud backup after
-  it (02:15); `scripts/backup.sh && scripts/test-restore.sh` passes (#49).
-  After the first night: today's files in `backups/` (2026-11-21 OK).
+- [x] Backups: nightly at 02:00, UpCloud backup after it (02:15); the restore
+  test passes (#49, section 7).
 - [x] Rollback tested (section 4, #50, 2026-11-20).
 - [x] Container log retention matches the privacy page: 50 MB per
   container (`/etc/docker/daemon.json`, section 1; #97).
@@ -467,9 +537,9 @@ issue are tracked there.
 - [ ] Badges attached to tasks (the eight badges with images exist since
   2026-11-21, #4, #120).
 - [ ] No demo or test data on the server. Demo data was loaded for
-  testing on 2026-11-20; remove it (same one-off container, the site
-  keeps `DEBUG=false`):
-  `docker compose -f compose.prod.yaml run --rm -e DEBUG=true web python manage.py seed_demo --remove`.
+  testing on 2026-11-20; remove it through `pam run checkermint` (one-off container, the
+  site keeps `DEBUG=false`), as `checkermint-run` after `. /usr/local/lib/checkermint/common.sh`:
+  `compose run --rm -e DEBUG=true web python manage.py seed_demo --remove`.
   If a real account has submitted to a demo task, the command refuses
   and removes nothing. Then check the admin lists.
 
@@ -491,27 +561,54 @@ issue are tracked there.
 
 ## 10. Forgejo (git host)
 
-The club's Forgejo is a separate project (repository
-`kreuzlin/checkermint-git`, checkout `/srv/checkermint-git`, runbook in its
-`docs/operations.md`). Checkermint only proxies to it (ADR 0023):
+The club's Forgejo (https://git.checkermint.ch, ADR 0023) runs as a Compose project of
+its own on this server. Why it is set up the way it is, and how accounts are handled:
+`kreuzlin/checkermint-git`, `docs/`. **What runs it is in `server/git/` here**, because
+one deploy of the machine installs both (ADR 0025).
 
-- **Network**, once per server, before `compose.prod.yaml` starts (Caddy
-  joins it; without it Caddy does not start, even if Forgejo is not
-  installed):
+| Path | What |
+|---|---|
+| `/usr/local/lib/checkermint-git/` | Compose file and scripts (`server/git/`), owned by root |
+| `/usr/local/bin/checkermint-git` | its fixed commands |
+| `/etc/checkermint-git/env` | its two secrets |
+| `/var/lib/checkermint-git/backups/` | its nightly backups, 14 days |
 
-  ```bash
-  docker network create --driver bridge --subnet 172.30.0.0/24 forgejo-proxy
-  ```
-
-  Created on the Checkermint server on 2026-11-29.
-- **DNS**: A and AAAA record `git` → the server (maintainer, at Hostpoint).
-- **`.env`**: `GIT_ADDRESS=git.checkermint.ch` once the record resolves on
-  the authoritative name servers, then deploy (`scripts/deploy.sh`
-  recreates Caddy when its environment changes). Caddy gets the
-  certificate on the first request.
+- `claude` runs `checkermint-git status` (image, state, backups), `checkermint-git logs`
+  and `checkermint-git restore-test`. The test restores the newest backup into a
+  throwaway Forgejo without a network and compares users and every branch and tag with
+  the live one; the last line must be `Restore matches the live Forgejo: yes`.
+- **Caddy** reaches it through the Docker network `forgejo-proxy` (`172.30.0.0/24`, made
+  by `setup.sh`); only `caddy` and `forgejo` are in it. If Forgejo is stopped,
+  `git.checkermint.ch` answers `502`; Checkermint is not affected.
 - **Check**: `curl -sI https://git.checkermint.ch/` → `303` to `/user/login`
   with `X-Robots-Tag: noindex, nofollow`; `curl -s https://git.checkermint.ch/robots.txt`
   → `Disallow: /`; `http://` redirects to `https://`.
-- If Forgejo is stopped, `git.checkermint.ch` answers `502`; Checkermint is
-  not affected.
 
+**Updates.** Dependabot proposes patch and minor versions of the LTS line for
+`server/git/compose.yaml`. The image is part of the machine: after the merge it is
+installed with `pam deploy checkermint`. `setup.sh` makes a backup right before, starts the
+new image and waits up to 5 minutes until Forgejo is healthy and its sign-in page
+answers. If not, it goes back by itself: the previous image **with that backup**, because
+the Forgejo documentation does not promise that an older version runs on a database a
+newer one has opened. The data of the failed version stays in a volume
+`checkermint-git_forgejo_data_failed-<time>` (`kept` in `checkermint-git status`) until the
+cause is known. Changed settings in the Compose file take the same way.
+
+**Accounts** are made by the maintainer, as `linard`, in a terminal; no command of
+`claude` takes a name or a password:
+
+```bash
+sudo -u checkermint-run /usr/local/lib/checkermint-git/create-participant.sh <nickname>
+sudo -u checkermint-run /usr/local/lib/checkermint-git/new-password.sh <nickname>
+```
+
+**Restore for real** (replaces the live data; stop and think first), as the maintainer
+with `sudo -u checkermint-run bash`. `restore.sh` refuses a volume that is not empty:
+
+```bash
+. /usr/local/lib/checkermint-git/common.sh
+compose down
+docker volume rm "$VOLUME"
+"$LIB/restore.sh" backups/forgejo-YYYY-MM-DD-HHMMSS.tar.gz "$VOLUME"
+start
+```

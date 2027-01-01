@@ -1,0 +1,145 @@
+# Forgejo for the VRoboT robotics club at https://git.checkermint.ch, next to
+# Checkermint on the same server (ADR 0023, 0025). Installed by server/setup.sh as
+# /usr/local/lib/checkermint-git/compose.yaml. No port is published: the Checkermint
+# Caddy reaches Forgejo through the Docker network "forgejo-proxy".
+# Why the settings are as they are: kreuzlin/checkermint-git, docs/decisions.
+#
+# All settings are environment variables in the format FORGEJO__<section>__<KEY>
+# (written into app.ini on every start). Only the two secrets come from
+# /etc/checkermint-git/env.
+
+name: checkermint-git
+
+services:
+  forgejo:
+    # Forgejo LTS, rootless variant, pinned to tag and digest (ADR 0004).
+    # A new image is installed with a deploy of the machine: setup.sh makes a
+    # backup first and goes back with it if Forgejo does not get healthy.
+    image: codeberg.org/forgejo/forgejo:15.0.12-rootless@sha256:b670d7724274e1d5c7801b76017b7267e6e5432aa4fe8bed49f781d09476b9dd
+    restart: unless-stopped
+    # As few rights as possible, like the containers of Checkermint.
+    user: "1000:1000"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    pids_limit: 300
+    # Checkermint has priority: Forgejo gets a hard limit without swap, and
+    # the Go runtime starts collecting garbage well before it (ADR 0001).
+    mem_limit: 512m
+    memswap_limit: 512m
+    environment:
+      GOMEMLIMIT: 400MiB
+
+      FORGEJO____APP_NAME: VRoboT Git
+      FORGEJO____RUN_MODE: prod
+
+      # Address and HTTP only; TLS ends at the Checkermint Caddy.
+      FORGEJO__server__PROTOCOL: http
+      FORGEJO__server__HTTP_PORT: "3000"
+      FORGEJO__server__DOMAIN: git.checkermint.ch
+      FORGEJO__server__ROOT_URL: https://git.checkermint.ch/
+      # No SSH at all: Git only over HTTPS (ADR 0002).
+      FORGEJO__server__DISABLE_SSH: "true"
+      FORGEJO__server__START_SSH_SERVER: "false"
+      # No CDNs, no Gravatar (no third-party requests).
+      FORGEJO__server__OFFLINE_MODE: "true"
+      FORGEJO__server__LANDING_PAGE: login
+      FORGEJO__server__LFS_START_SERVER: "false"
+
+      FORGEJO__database__DB_TYPE: sqlite3
+      FORGEJO__database__PATH: /var/lib/gitea/data/forgejo.db
+
+      FORGEJO__security__INSTALL_LOCK: "true"
+      FORGEJO__security__SECRET_KEY: ${FORGEJO_SECRET_KEY:?missing}
+      FORGEJO__security__INTERNAL_TOKEN: ${FORGEJO_INTERNAL_TOKEN:?missing}
+      # Only the Caddy on the shared network is a trusted proxy (the image
+      # default for v15 is "*"). Reverse proxy authentication stays off.
+      FORGEJO__security__REVERSE_PROXY_TRUSTED_PROXIES: 172.30.0.0/24
+      FORGEJO__security__PASSWORD_CHECK_PWN: "false"
+
+      # Accounts only by an admin; sign-in needed for every page and the API.
+      FORGEJO__service__DISABLE_REGISTRATION: "true"
+      FORGEJO__service__SHOW_REGISTRATION_BUTTON: "false"
+      FORGEJO__service__ALLOW_ONLY_EXTERNAL_REGISTRATION: "false"
+      FORGEJO__service__REQUIRE_SIGNIN_VIEW: "true"
+      FORGEJO__service__ENABLE_NOTIFY_MAIL: "false"
+      FORGEJO__service__ENABLE_CAPTCHA: "false"
+      FORGEJO__service__ENABLE_REVERSE_PROXY_AUTHENTICATION: "false"
+      FORGEJO__service__ENABLE_REVERSE_PROXY_AUTHENTICATION_API: "false"
+      FORGEJO__service__ENABLE_REVERSE_PROXY_AUTO_REGISTRATION: "false"
+      FORGEJO__service__DEFAULT_KEEP_EMAIL_PRIVATE: "true"
+      FORGEJO__service__DEFAULT_ALLOW_CREATE_ORGANIZATION: "false"
+      FORGEJO__service__DEFAULT_USER_VISIBILITY: private
+      FORGEJO__service__DEFAULT_ORG_VISIBILITY: private
+      FORGEJO__service.explore__REQUIRE_SIGNIN_VIEW: "true"
+      FORGEJO__service.explore__DISABLE_USERS_PAGE: "true"
+      FORGEJO__service.explore__DISABLE_ORGANIZATIONS_PAGE: "true"
+      FORGEJO__service.explore__DISABLE_CODE_PAGE: "true"
+
+      FORGEJO__admin__DISABLE_REGULAR_ORG_CREATION: "true"
+      FORGEJO__admin__DEFAULT_EMAIL_NOTIFICATIONS: disabled
+      FORGEJO__admin__SEND_NOTIFICATION_EMAIL_ON_NEW_USER: "false"
+
+      # New repositories are private; regular users cannot create any
+      # (admins can, and create the repositories in the organisation).
+      FORGEJO__repository__DEFAULT_PRIVATE: private
+      FORGEJO__repository__MAX_CREATION_LIMIT: "0"
+      FORGEJO__repository__ENABLE_PUSH_CREATE_USER: "false"
+      FORGEJO__repository__ENABLE_PUSH_CREATE_ORG: "false"
+      FORGEJO__repository__DISABLED_REPO_UNITS: repo.packages,repo.actions
+      FORGEJO__repository__DEFAULT_REPO_UNITS: repo.code,repo.releases,repo.issues,repo.pulls,repo.wiki
+      # Browser uploads: robot programs are small. The Caddy block limits a
+      # whole request to 100 MB (git push included), see ADR 0002.
+      FORGEJO__repository.upload__ENABLED: "true"
+      FORGEJO__repository.upload__FILE_MAX_SIZE: "10"
+      FORGEJO__repository.upload__MAX_FILES: "20"
+      FORGEJO__attachment__MAX_SIZE: "10"
+      FORGEJO__attachment__MAX_FILES: "5"
+
+      # Switched off: mail, Actions, packages, federation, badges (they load
+      # images from shields.io), OpenID, OAuth2 provider, update checker.
+      FORGEJO__mailer__ENABLED: "false"
+      FORGEJO__actions__ENABLED: "false"
+      FORGEJO__packages__ENABLED: "false"
+      FORGEJO__federation__ENABLED: "false"
+      FORGEJO__badges__ENABLED: "false"
+      FORGEJO__openid__ENABLE_OPENID_SIGNIN: "false"
+      FORGEJO__openid__ENABLE_OPENID_SIGNUP: "false"
+      FORGEJO__oauth2__ENABLED: "false"
+      FORGEJO__cron.update_checker__ENABLED: "false"
+      FORGEJO__picture__DISABLE_GRAVATAR: "true"
+      FORGEJO__picture__ENABLE_FEDERATED_AVATAR: "false"
+      FORGEJO__api__ENABLE_SWAGGER: "false"
+
+      # The interface is German for everyone, whatever the browser asks for
+      # (with a second language, browsers set to English would get English).
+      FORGEJO__i18n__LANGS: de-DE
+      FORGEJO__i18n__NAMES: Deutsch
+      FORGEJO__ui__SHOW_USER_EMAIL: "false"
+      FORGEJO__other__SHOW_FOOTER_VERSION: "false"
+      FORGEJO__other__SHOW_FOOTER_TEMPLATE_LOAD_TIME: "false"
+
+      FORGEJO__session__COOKIE_SECURE: "true"
+      FORGEJO__log__LEVEL: Info
+    volumes:
+      # Everything Forgejo stores: repositories, SQLite database, app.ini,
+      # avatars, attachments (ADR 0001). Backed up by backup.sh.
+      - forgejo_data:/var/lib/gitea
+      # Pushes and backups lie here while they are made; on the disk, not in memory.
+      - forgejo_tmp:/tmp
+    networks:
+      - forgejo-proxy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:3000/api/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+
+networks:
+  forgejo-proxy:
+    external: true
+
+volumes:
+  forgejo_data:
+  forgejo_tmp:

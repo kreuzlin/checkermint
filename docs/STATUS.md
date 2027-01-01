@@ -10,10 +10,16 @@ Next project, approved by the maintainer 2026-11-21:
 [`GEARSBOT_BRIEF.md`](GEARSBOT_BRIEF.md) (GearsBot simulator; see
 "GearsBot" below).
 
-_Last updated: 2026-12-30 (PR "Record the rollback tests of deploy.sh")_
+_Last updated: 2027-01-01 (PR "Keep the code of the site and the machine apart")_
 
 ## Live
 
+- **Code and machine are apart** since 2027-01-01 (ADR 0025,
+  docs/deployment.md): a merge goes live by itself within a minute after CI; the
+  files that run the site and Forgejo are in `server/` and come to the server only with
+  `pam deploy checkermint`, approved by the maintainer. There is no checkout on the
+  server any more. Older entries below that name `scripts/…`, `/srv/checkermint` or
+  `deploy@` describe the setup before.
 - **Deploys roll back by themselves** since 2026-12-30: `scripts/deploy.sh`
   checks the site after the deploy and starts the previous images again if
   it fails; `scripts/deploy.sh --rollback` goes back by request
@@ -50,19 +56,19 @@ _Last updated: 2026-12-30 (PR "Record the rollback tests of deploy.sh")_
 
 | What | Where |
 |---|---|
-| Server | UpCloud `de-fra1` (Frankfurt), `85.9.202.23` / `2a04:3542:1000:910:9010:e8ff:fe50:74f8`, Ubuntu 26.04.1, 2 cores / 2 GB / 30 GB, 2 GB swap, time zone Europe/Zurich, `ufw` (22, 80, 443 tcp/udp), unattended upgrades with an automatic reboot at 05:00 when an update needs one (`/etc/apt/apt.conf.d/52unattended-upgrades-local`, set 2026-12-30 by the maintainer's decision, as on vrobot; deployment.md section 5). Set up 2026-11-20 by Claude (deployment.md, section 1) |
-| Access | `ssh deploy@85.9.202.23` (key only, root login and passwords disabled, passwordless sudo, member of `docker`) |
-| Forgejo | Separate project `kreuzlin/checkermint-git` in `/srv/checkermint-git` (ADR 0023), Forgejo 15 LTS, memory limit 512 MB, own nightly backup at 01:30 (cron of `deploy`). Caddy block `{$GIT_ADDRESS}` → `forgejo:3000` over the external network `forgejo-proxy` (`172.30.0.0/24`, created 2026-11-29; only `caddy` joins it); `GIT_ADDRESS=git.checkermint.ch` in `.env` (set 2026-11-29). Live since 2026-11-29: Let's Encrypt certificate for `git.checkermint.ch` via Caddy, `http` → `https`, `robots.txt` and `X-Robots-Tag` from the block, nothing visible without sign-in. State and runbook in that repository's `docs/STATUS.md` |
+| Server | UpCloud `de-fra1` (Frankfurt), `85.9.202.23` / `2a04:3542:1000:910:9010:e8ff:fe50:74f8`, Ubuntu 26.04.1, 2 cores / 2 GB / 30 GB, 2 GB swap, time zone Europe/Zurich, `ufw` (22, 80, 443 tcp/udp), unattended upgrades with an automatic reboot at 05:00 when an update needs one (`/etc/apt/apt.conf.d/52unattended-upgrades-local`, set 2026-12-30 by the maintainer's decision, as on vrobot; deployment.md section 6). Set up 2026-11-20 by Claude (deployment.md, section 1) |
+| Access | SSH keys only: `linard` (maintainer, `sudo`), `claude` (fixed commands), `deploy` (the maintainer's key for new servers); docs/deployment.md "Overview" |
+| Forgejo | Separate project `kreuzlin/checkermint-git` (ADR 0023), run from `server/git/` (ADR 0025), Forgejo 15 LTS, memory limit 512 MB, own nightly backup at 01:30. Caddy block `{$GIT_ADDRESS}` → `forgejo:3000` over the external network `forgejo-proxy` (`172.30.0.0/24`, created 2026-11-29; only `caddy` joins it); `GIT_ADDRESS=git.checkermint.ch` in the settings (set 2026-11-29). Live since 2026-11-29: Let's Encrypt certificate for `git.checkermint.ch` via Caddy, `http` → `https`, `robots.txt` and `X-Robots-Tag` from the block, nothing visible without sign-in. State and runbook in that repository's `docs/STATUS.md` |
 | Docker | Docker Engine 29.10 with Compose 5.8 from Docker's apt repository; `/etc/docker/daemon.json` limits container logs to 5 × 10 MB = 50 MB per container (maintainer's decision 2026-11-20, #97); logs also go when a container is recreated |
-| App | `/srv/checkermint` (git checkout), `compose.prod.yaml`: `db` (PostgreSQL 18), `web` (GHCR image, Gunicorn), `caddy` (HTTPS), `sim` (GearsBot, own GHCR image, since #142) |
-| Secrets | `/srv/checkermint/.env` on the server only |
-| Deploy | `scripts/deploy.sh` on the server after CI has pushed the image for the merged commit |
-| Backups | cron 02:00 `scripts/backup.sh`: database dump (14 days) and `media.tar` (latest only) in `backups/` (ADR 0017); restore test `scripts/test-restore.sh` (throwaway database limited to 256 MB, no network, `django_session` left out; passed 2026-12-30: 25 tables, 30 files, about 5 s; a truncated dump, a dump with one row less and a `media.tar` with one file less were all reported); first nightly run 2026-11-21 02:00 OK (dump and `media.tar`); UpCloud backup daily at 02:15 (set by the maintainer 2026-11-20, after the dump); must include the `media` volume (ADR 0009) |
-| Cron | `deploy`'s crontab: `0 2 * * * cd /srv/checkermint && scripts/backup.sh` (switched from `backup-db.sh` after #107, 2026-11-20) |
+| App | `/usr/local/lib/checkermint/` (from `server/app/`), Compose project `checkermint`: `db` (PostgreSQL 18), `web` (GHCR image, Gunicorn), `caddy` (HTTPS), `sim` (GearsBot, own GHCR image, since #142) |
+| Secrets | `/etc/checkermint/env` and `/etc/checkermint-git/env` on the server only |
+| Deploy | by itself within a minute after CI (site and simulator); the machine with `pam deploy checkermint` |
+| Backups | nightly 02:00 `backup.sh`: database dump (14 days) and `media.tar` (latest only) in `/var/lib/checkermint/backups` (ADR 0017); UpCloud backup daily at 02:15, it must include the `media` volume (ADR 0009); restore test `checkermint restore-test` (docs/deployment.md section 7) |
+| Cron | `/etc/cron.d/checkermint`: every minute new images, 01:30 Forgejo backup, 02:00 backup, 05:30 all images; docs/deployment.md section 6 |
 | Mail | Hostpoint SMTP `asmtp.mail.hostpoint.ch:465` (SSL), login and sender `mail@checkermint.ch` (mailbox created by the maintainer 2026-11-19). Outbound 465/587 not blocked by UpCloud. SPF `redirect=spf-permissive.mail.hostpoint.ch`, DKIM (three keys, selectors `20261121-{rsa1024,rsa2048,ed25519}-2051a403`) and DMARC `p=quarantine` enabled by the maintainer at Hostpoint 2026-11-21; sender policy "only with the mailbox's own user" fits (login, `DEFAULT_FROM_EMAIL` and `SERVER_EMAIL` are all `mail@checkermint.ch`) |
 | DNS | Hostpoint; only apex, `www`, `sim` and `git` of checkermint.ch are changed (#2, GearsBot brief, Forgejo 2026-11-29); `sim` and `git` are only added. Apex and `www` point to the server (A and AAAA) since 2026-11-20; `sim` (A and AAAA, GearsBot simulator) added by the maintainer 2026-11-21; `git` (A and AAAA, Forgejo of `kreuzlin/checkermint-git`) added by the maintainer 2026-11-29; MX records unchanged |
 | GearsBot | pinned upstream commit `c0549600a26f` (`sim/gears/UPSTREAM`), set 2026-11-21; monthly update PRs by the workflow "GearsBot update" (ADR 0020) |
-| CI | GitHub Actions: on pull requests lint + tests and, in parallel, an image build (no push) with a Trivy scan that fails on fixable HIGH/CRITICAL vulnerabilities and on secrets (#166, ADR 0024); on `main` only the `linux/amd64` image build and push to `ghcr.io/kreuzlin/checkermint` (`latest`, `sha-<commit>`), no second test run (#118, #119); runs on `main` are queued, never cancelled. Weekly Trivy scan of the live `latest` app and simulator images and of `caddy:2.11` (workflow "Trivy", Mondays 05:17 UTC); the simulator image is gated in `sim.yml` too, and the job "Caddy config" validates `deploy/Caddyfile` (#168); exceptions only in `.trivyignore.yaml` with the maintainer's OK. First manual run after the deploy (2026-12-08): app and simulator images green; `caddy:2.11` red with 7 fixable HIGH findings in Alpine packages (busybox, OpenSSL), not in the Caddy binary; risk assessed as low (Caddy does not use OpenSSL, BusyBox `httpd` does not run). Maintainer's decision: wait for the rebuilt official image, no exception and no own image (#170) |
+| CI | GitHub Actions: on pull requests lint + tests and, in parallel, an image build (no push) with a Trivy scan that fails on fixable HIGH/CRITICAL vulnerabilities and on secrets (#166, ADR 0024); on `main` only the `linux/amd64` image build and push to `ghcr.io/kreuzlin/checkermint` (`latest`, `sha-<commit>`), no second test run (#118, #119); runs on `main` are queued, never cancelled. Weekly Trivy scan of the live `latest` app and simulator images and of `caddy:2.11` (workflow "Trivy", Mondays 05:17 UTC); the simulator image is gated in `sim.yml` too, and the job "Server files" checks everything in `server/`, also the Caddyfile (#168); exceptions only in `.trivyignore.yaml` with the maintainer's OK. First manual run after the deploy (2026-12-08): app and simulator images green; `caddy:2.11` red with 7 fixable HIGH findings in Alpine packages (busybox, OpenSSL), not in the Caddy binary; risk assessed as low (Caddy does not use OpenSSL, BusyBox `httpd` does not run). Maintainer's decision: wait for the rebuilt official image, no exception and no own image (#170) |
 | GitHub | Squash merge only (PR title/body), auto-merge, head branches deleted; ruleset "protect main" active (PR, CI checks, branch up to date with `main` since #119, no force push/deletion); labels `ops`, `content`, `bug`, `enhancement` |
 
 Runbook: [`deployment.md`](deployment.md). Architecture:

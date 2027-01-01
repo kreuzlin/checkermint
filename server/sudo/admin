@@ -1,0 +1,4 @@
+# The maintainer becomes root without a password: the key to log in lies in the
+# security chip of the Mac and needs a finger for every use (ADR 0017). Installed
+# as /etc/sudoers.d/linard.
+linard ALL=(ALL:ALL) NOPASSWD: ALL
