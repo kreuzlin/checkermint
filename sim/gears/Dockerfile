@@ -22,7 +22,7 @@ RUN git init -q upstream \
 COPY . ./sim
 RUN python -I sim/build.py upstream sim /site
 
-# Same Caddy line as the main Caddy (server/app/compose.yaml). apk upgrade adds
+# Same Caddy line as the main Caddy (compose.prod.yaml). apk upgrade adds
 # the Alpine security updates the base image does not have yet (ADR 0024).
 FROM caddy:2.11
 
