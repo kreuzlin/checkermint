@@ -158,7 +158,7 @@ jobs:
 
       - name: Caddyfile
         run: |
-          image=$(sed -n 's/^    image: \(caddy:.*\)$/\1/p' server/app/compose.yaml)
+          image=$(sed -n '/^  caddy:/,/^  [a-z]/s/^ *image: *//p' server/app/compose.yaml)
           echo "Caddy image: $image"
           test -n "$image"
           . server/site.sh

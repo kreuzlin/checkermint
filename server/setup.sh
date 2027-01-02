@@ -109,7 +109,8 @@ settings=$env
 sed "s#^\( *env_file: \).*#\1$settings#" "$here/app/compose.yaml" |
     docker compose --env-file "$settings" -f - config -q ||
     stop "Compose refuses server/app/compose.yaml"
-caddy_image=$(sed -n 's/^ *image: \(caddy:.*\)$/\1/p' "$here/app/compose.yaml")
+caddy_image=$(sed -n '/^  caddy:/,/^  [a-z]/s/^ *image: *//p' "$here/app/compose.yaml")   # official or own
+[ -n "$caddy_image" ] || stop "no image of caddy in compose.yaml"
 docker run --rm --network none --cap-drop ALL --cap-add NET_BIND_SERVICE --security-opt no-new-privileges \
     "${caddy_test[@]/#/--env=}" -v "$here/app/Caddyfile:/etc/caddy/Caddyfile:ro" "$caddy_image" \
     caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 ||

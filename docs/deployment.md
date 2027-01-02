@@ -360,8 +360,8 @@ versions are never changed; changed challenges get a new draft for the coaches
   newest Debian packages (ADR 0026).
 - **Images of Caddy and the simulator**: built by `sim.yml` when `sim/` changes, and
   again on Sundays with the newest Alpine packages and the newest Go.
-- **`caddy:2.11`** and **`postgres:18`**: the daily run of `auto-update.sh`
-  pulls them, so Caddy 2.11.x patches and PostgreSQL 18.x minor updates
+- **Caddy** (own image, above) and **`postgres:18`**: the daily run of `auto-update.sh`
+  pulls them, so new builds of Caddy and PostgreSQL 18.x minor updates
   are applied automatically (PostgreSQL restarts for a few seconds).
 - **Host**: section 6.
 - **Dependabot PRs**: new minor/major versions arrive on Mondays; small updates
