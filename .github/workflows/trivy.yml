@@ -1,6 +1,6 @@
 # Weekly Trivy scan of the images that run on the server (ADR 0024): the
-# `latest` app and simulator images from GHCR and the public Caddy image
-# that terminates TLS for every site. Pull requests already scan our own
+# `latest` app, simulator and Caddy images from GHCR; Caddy terminates TLS
+# for every site (ADR 0026). All three are built again on Sunday. Pull requests already scan our own
 # images before they are merged; this run catches vulnerabilities that are
 # found later in images that are already live. A
 # failed run is the signal: GitHub notifies the maintainer, and the fix is a
@@ -33,8 +33,7 @@ jobs:
         image:
           - ghcr.io/kreuzlin/checkermint:latest
           - ghcr.io/kreuzlin/checkermint-sim:latest
-          # Same tag as server/app/compose.yaml; keep both in step.
-          - caddy:2.11
+          - ghcr.io/kreuzlin/checkermint-caddy:latest
 
     steps:
       # For .trivyignore.yaml.

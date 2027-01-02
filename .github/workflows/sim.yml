@@ -1,7 +1,8 @@
-# GearsBot simulator image (ADR 0019, 0020): built for linux/amd64 when
-# anything under sim/ changes, smoke-tested, and pushed to GHCR from main as
-# ghcr.io/<owner>/checkermint-sim (sha-<commit>, latest). Other merges do not
-# touch it, so the deploy keeps the current `latest`.
+# GearsBot simulator image (ADR 0019, 0020) and the main Caddy (ADR 0026), from
+# one Dockerfile: built for linux/amd64 when anything under sim/ changes,
+# smoke-tested, scanned, and pushed to GHCR from main as
+# ghcr.io/<owner>/checkermint-sim and checkermint-caddy (sha-<commit>, latest).
+# Other merges do not touch them, so the deploy keeps the current `latest`.
 
 name: Simulator
 
@@ -15,6 +16,11 @@ on:
     paths:
       - "sim/**"
       - ".github/workflows/sim.yml"
+  schedule:
+    # Sundays 03:41 UTC: both images again with the newest Alpine packages and
+    # the newest Go, before the scan of trivy.yml on Monday (ADR 0026). The
+    # server takes them with its daily update.
+    - cron: "41 3 * * 0"
   workflow_dispatch:
 
 concurrency:
@@ -26,10 +32,11 @@ permissions:
 
 env:
   IMAGE: ghcr.io/${{ github.repository }}-sim
+  CADDY_IMAGE: ghcr.io/${{ github.repository }}-caddy
 
 jobs:
   image:
-    name: Build sim image (linux/amd64)
+    name: Build sim and Caddy images (linux/amd64)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -53,17 +60,63 @@ jobs:
             type=sha,format=long
             type=raw,value=latest,enable={{is_default_branch}}
 
+      - name: Image tags of Caddy
+        id: caddy
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.CADDY_IMAGE }}
+          tags: |
+            type=sha,format=long
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      # Changes once a day: builds the layers with the security updates again
+      # (Dockerfile, ADR 0024).
+      - name: Date for OS updates
+        id: date
+        run: echo "today=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+
       # Load into the runner's Docker for the smoke test; pushed below.
+      - name: Build Caddy
+        uses: docker/build-push-action@v7
+        with:
+          context: sim/gears
+          target: caddy
+          platforms: linux/amd64
+          load: true
+          tags: ${{ steps.caddy.outputs.tags }}
+          labels: ${{ steps.caddy.outputs.labels }}
+          build-args: OS_UPDATES_DATE=${{ steps.date.outputs.today }}
+          cache-from: type=gha,scope=sim
+          cache-to: type=gha,scope=caddy,mode=max
+
       - name: Build
         uses: docker/build-push-action@v7
         with:
           context: sim/gears
+          target: sim
           platforms: linux/amd64
           load: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=sim
+          build-args: OS_UPDATES_DATE=${{ steps.date.outputs.today }}
+          cache-from: |
+            type=gha,scope=sim
+            type=gha,scope=caddy
           cache-to: type=gha,scope=sim,mode=max
+
+      # As on the server (server/app/compose.yaml): not root, no capability but
+      # the one for ports below 1024, and nothing may gain rights.
+      - name: Smoke test of Caddy
+        env:
+          TAG: ${{ fromJSON(steps.caddy.outputs.json).tags[0] }}
+        run: |
+          docker run -d --name caddy -p 8082:80 --user 65532:65532 --read-only \
+            --cap-drop ALL --cap-add NET_BIND_SERVICE --security-opt no-new-privileges:true \
+            --tmpfs /data:uid=65532,gid=65532 --tmpfs /config:uid=65532,gid=65532 \
+            "$TAG" caddy respond --listen :80 "caddy answers"
+          sleep 2
+          docker logs caddy
+          test "$(curl -s http://localhost:8082/)" = "caddy answers"
 
       - name: Smoke test
         env:
@@ -91,6 +144,18 @@ jobs:
 
       # Same gate as the app image (ci.yml, ADR 0024), before anything is
       # pushed. Pinned to the full commit SHA, never a tag (CVE-2026-33634).
+      - name: Scan Caddy with Trivy
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.70.0
+          image-ref: ${{ fromJSON(steps.caddy.outputs.json).tags[0] }}
+          scanners: vuln,secret
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          trivyignores: .trivyignore.yaml
+          exit-code: "1"
+          format: table
+
       - name: Scan image with Trivy
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
@@ -114,6 +179,6 @@ jobs:
       - name: Push
         if: env.PUSH == 'true'
         env:
-          TAGS: ${{ steps.meta.outputs.tags }}
+          TAGS: ${{ steps.caddy.outputs.tags }} ${{ steps.meta.outputs.tags }}
         run: |
           for tag in $TAGS; do docker push "$tag"; done

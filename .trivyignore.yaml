@@ -5,12 +5,4 @@
 # (CLAUDE.md). Every entry names the reason and expires: after
 # `expired_at`, Trivy reports the finding again.
 
-vulnerabilities:
-  - id: CVE-2026-78661
-    statement: >-
-      golang.org/x/net/html (DoS via crafted HTML) in the Caddy 2.11.9
-      binary of caddy:2.11 (main Caddy and simulator image). Caddy only
-      parses HTML with the templates handler, which none of our Caddyfiles
-      use. Fixed in x/net 0.62.0; remove once a Caddy release ships it.
-      Proposed in #168, needs the maintainer's OK.
-    expired_at: 2027-01-31
+vulnerabilities: []
