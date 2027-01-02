@@ -15,7 +15,7 @@ services:
     # Forgejo LTS, rootless variant, pinned to tag and digest (ADR 0004).
     # A new image is installed with a deploy of the machine: setup.sh makes a
     # backup first and goes back with it if Forgejo does not get healthy.
-    image: codeberg.org/forgejo/forgejo:15.0.14-rootless@sha256:76676e68161612c8e55fea0e85a6e7977ffd8896b997702e48b523f7a0eb4c51
+    image: codeberg.org/forgejo/forgejo:15.0.15-rootless@sha256:976f532ed1953db0464b45f7efacaf5a28da77b57cd2ce56fb5c00a4bc2d8507
     restart: unless-stopped
     # As few rights as possible, like the containers of Checkermint.
     user: "1000:1000"
