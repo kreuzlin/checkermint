@@ -10,7 +10,7 @@ Next project, approved by the maintainer 2026-11-21:
 [`GEARSBOT_BRIEF.md`](GEARSBOT_BRIEF.md) (GearsBot simulator; see
 "GearsBot" below).
 
-_Last updated: 2027-01-02 (PR "Let Forgejo start when a text is not translated yet")_
+_Last updated: 2027-01-02 (PR "Record the update to Forgejo 15.0.14")_
 
 ## Live
 
@@ -20,8 +20,8 @@ _Last updated: 2027-01-02 (PR "Let Forgejo start when a text is not translated y
 - **Forgejo 15.0.14** did not start on 2027-01-01 (a text without a German translation, #187);
   the deploy went back to 15.0.12 by itself and nothing was lost (both backups compared on
   2027-01-02). Now English is the second language, Caddy asks for German for everyone, and
-  CI starts Forgejo with the real settings before a merge. Live with the next deploy of the
-  machine.
+  CI starts Forgejo with the real settings before a merge. Live since 2027-01-02, checked:
+  version, German for browsers set to English, nothing visible without sign-in, restore test.
 - **Code and machine are apart** since 2027-01-01 (ADR 0025,
   docs/deployment.md): a merge goes live by itself within a minute after CI; the
   files that run the site and Forgejo are in `server/` and come to the server only with
