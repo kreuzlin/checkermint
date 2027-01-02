@@ -356,7 +356,10 @@ versions are never changed; changed challenges get a new draft for the coaches
 
 ### Keeping images and the host up to date
 
-- **App image**: built by CI from `main` with every merge.
+- **App image**: built by CI from `main` with every merge, and again on Sundays with the
+  newest Debian packages (ADR 0026).
+- **Images of Caddy and the simulator**: built by `sim.yml` when `sim/` changes, and
+  again on Sundays with the newest Alpine packages and the newest Go.
 - **`caddy:2.11`** and **`postgres:18`**: the daily run of `auto-update.sh`
   pulls them, so Caddy 2.11.x patches and PostgreSQL 18.x minor updates
   are applied automatically (PostgreSQL restarts for a few seconds).

@@ -35,3 +35,4 @@ to Checkermint.
 | 0023 | [Forgejo behind the Checkermint Caddy](0023-forgejo-behind-the-checkermint-caddy.md) | accepted |
 | 0024 | [Scan images with Trivy](0024-scan-images-with-trivy.md) | accepted |
 | 0025 | [Code and machine apart](0025-code-and-machine-apart.md) | accepted |
+| 0026 | [Build Caddy ourselves, and every image again once a week](0026-build-caddy-ourselves.md) | accepted |

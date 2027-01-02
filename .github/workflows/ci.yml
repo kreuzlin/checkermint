@@ -14,8 +14,12 @@ on:
   push:
     branches: [main]
   # Rebuild and push the image from main without a code change, e.g. after
-  # the weekly Trivy scan found fixed OS packages (ADR 0024).
+  # a Trivy scan found fixed OS packages (ADR 0024).
   workflow_dispatch:
+  # Sundays 03:17 UTC, by itself: the newest Debian packages, before the scan of
+  # trivy.yml on Monday (ADR 0026). The server starts it like every new image.
+  schedule:
+    - cron: "17 3 * * 0"
 
 # Pull requests: a new push cancels the running check of the same PR.
 # main: runs are never cancelled but queued, so every merge gets its image

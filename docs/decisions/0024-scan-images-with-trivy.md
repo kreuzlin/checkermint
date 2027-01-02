@@ -2,6 +2,7 @@
 
 - Status: accepted (maintainer, 2026-12-08)
 - Date: 2026-12-08
+- 2027-01-02: Caddy is our own image, and every image is built again on Sunday, see [ADR 0026](0026-build-caddy-ourselves.md)
 
 ## Context
 
