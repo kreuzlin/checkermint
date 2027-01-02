@@ -10,7 +10,7 @@ Next project, approved by the maintainer 2026-11-21:
 [`GEARSBOT_BRIEF.md`](GEARSBOT_BRIEF.md) (GearsBot simulator; see
 "GearsBot" below).
 
-_Last updated: 2027-01-02 (PR "Record the update to Forgejo 15.0.14")_
+_Last updated: 2027-01-02 (PR "Try a registry again in the check of Forgejo")_
 
 ## Live
 
