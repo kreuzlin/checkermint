@@ -593,7 +593,7 @@ one deploy of the machine installs both (ADR 0025).
 - **Caddy** reaches it through the Docker network `forgejo-proxy` (`172.30.0.0/24`, made
   by `setup.sh`); only `caddy` and `forgejo` are in it. If Forgejo is stopped,
   `git.checkermint.ch` answers `502`; Checkermint is not affected.
-- **Check**: `curl -sI https://git.checkermint.ch/` → `303` to `/user/login`
+- **Check**: `curl -s -o /dev/null -D - https://git.checkermint.ch/` → `303` to `/user/login`
   with `X-Robots-Tag: noindex, nofollow`; `curl -s https://git.checkermint.ch/robots.txt`
   → `Disallow: /`; `http://` redirects to `https://`.
 
