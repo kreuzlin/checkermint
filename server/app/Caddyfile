@@ -103,7 +103,11 @@
 	}
 
 	handle {
-		reverse_proxy forgejo:3000
+		reverse_proxy forgejo:3000 {
+			# German for everyone, also with a browser set to English: Forgejo needs
+			# English as its second language (server/git/compose.yaml).
+			header_up Accept-Language de-DE
+		}
 	}
 
 	log {

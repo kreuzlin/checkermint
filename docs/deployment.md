@@ -606,6 +606,15 @@ newer one has opened. The data of the failed version stays in a volume
 `checkermint-git_forgejo_data_failed-<time>` (`kept` in `checkermint-git status`) until the
 cause is known. Changed settings in the Compose file take the same way.
 
+CI starts Forgejo with the real Compose file and Caddyfile before the merge and waits for
+its healthcheck (`tools/forgejo/check.sh`, in the required job "Lint and test", when
+`server/` changes); it also runs by hand on any machine with Docker.
+
+**Language.** Everyone gets German. English has to stay in `FORGEJO__i18n__LANGS` as the
+second language: without it Forgejo does not start as soon as a version brings a text that
+is not translated yet (#187). Caddy therefore asks for German in the name of every browser.
+Who picks English in the language menu of Forgejo still gets English.
+
 **Accounts** are made by the maintainer, as `linard`, in a terminal; no command of
 `claude` takes a name or a password:
 

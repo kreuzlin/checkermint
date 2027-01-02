@@ -111,10 +111,12 @@ services:
       FORGEJO__picture__ENABLE_FEDERATED_AVATAR: "false"
       FORGEJO__api__ENABLE_SWAGGER: "false"
 
-      # The interface is German for everyone, whatever the browser asks for
-      # (with a second language, browsers set to English would get English).
-      FORGEJO__i18n__LANGS: de-DE
-      FORGEJO__i18n__NAMES: Deutsch
+      # The interface is German for everyone. English has to be there too: Forgejo does
+      # not start when a text is missing that is not translated yet (#187). So that
+      # browsers set to English get German as well, Caddy asks for German in their name
+      # (server/app/Caddyfile).
+      FORGEJO__i18n__LANGS: de-DE,en-US
+      FORGEJO__i18n__NAMES: Deutsch,English
       FORGEJO__ui__SHOW_USER_EMAIL: "false"
       FORGEJO__other__SHOW_FOOTER_VERSION: "false"
       FORGEJO__other__SHOW_FOOTER_TEMPLATE_LOAD_TIME: "false"
