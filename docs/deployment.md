@@ -589,6 +589,7 @@ one deploy of the machine installs both (ADR 0025).
   and `checkermint-git restore-test`. The test restores the newest backup into a
   throwaway Forgejo without a network and compares users and every branch and tag with
   the live one; the last line must be `Restore matches the live Forgejo: yes`.
+  It starts with the settings of the live Forgejo, as a real restore does.
 - **Caddy** reaches it through the Docker network `forgejo-proxy` (`172.30.0.0/24`, made
   by `setup.sh`); only `caddy` and `forgejo` are in it. If Forgejo is stopped,
   `git.checkermint.ch` answers `502`; Checkermint is not affected.
