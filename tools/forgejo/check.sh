@@ -17,13 +17,16 @@ clean() {
 }
 trap clean EXIT
 failed() { echo "$1; the end of the log of Forgejo:" >&2; compose logs --no-color --tail 40 forgejo >&2; exit 1; }
+# again <command>: a registry that does not answer once must not stop a pull request.
+again() { for wait in 5 15 30; do "$@" && return 0; echo "once more in $wait s: $*" >&2; sleep "$wait"; done; "$@"; }
 
 clean
 if ! docker network inspect "$network" >/dev/null 2>&1; then
     docker network create --subnet 172.30.0.0/24 "$network" >/dev/null     # as server/more.sh
     made=yes
 fi
-compose up -d --quiet-pull forgejo
+again compose pull --quiet forgejo
+compose up -d forgejo
 id=$(compose ps -aq forgejo)
 health="" restarts=0
 for _ in $(seq 90); do
@@ -36,6 +39,7 @@ done
 echo "Forgejo is healthy: $(docker inspect -f '{{.Config.Image}}' "$id")"
 
 image=$(sed -n 's/^ *image: \(caddy:.*\)$/\1/p' server/app/compose.yaml)
+again docker pull -q "$image" >/dev/null
 caddy_test=()
 # shellcheck source=server/site.sh
 . server/site.sh
