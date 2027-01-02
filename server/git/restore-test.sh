@@ -32,8 +32,14 @@ trap 'exit 1' HUP INT TERM PIPE
 echo "Backup: $dump"
 "$LIB/restore.sh" "$dump" "$volume"
 
-# The restored app.ini carries all settings and secrets of the backup.
+# With the settings of the live Forgejo, like a real restore: they go over those in the
+# app.ini of the backup, with which a newer version may not start (#187). Read from a
+# pipe, so that the two secrets among them are in no file and no argument.
+settings() {
+    docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' checkermint-git-forgejo-1 | grep '^FORGEJO__'
+}
 docker run -d --name "$name" --network none --cap-drop ALL --security-opt no-new-privileges \
+    --env-file <(settings) \
     -v "$volume":/var/lib/gitea --memory 512m "$image" > /dev/null
 
 ok=""

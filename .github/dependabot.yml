@@ -73,6 +73,3 @@ updates:
       # Forgejo stays on its LTS line; the next one is a planned upgrade.
       - dependency-name: forgejo/forgejo
         update-types: [version-update:semver-major]
-      # 15.0.15 does not start here (kreuzlin/checkermint-git#23).
-      - dependency-name: forgejo/forgejo
-        versions: ["15.0.15", "15.0.15-rootless"]

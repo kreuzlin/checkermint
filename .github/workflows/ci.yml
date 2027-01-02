@@ -66,6 +66,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2     # with main before the merge, for the last step
 
       # setup-uv publishes no moving major tag, so pin the exact version.
       - uses: astral-sh/setup-uv@v10.4.2
@@ -88,6 +90,14 @@ jobs:
 
       - name: Tests
         run: uv run python manage.py test
+
+      # A new version of Forgejo can refuse to start with our settings (#187). Here and
+      # not in "Server files", because this job is a required check. Only when something
+      # it uses has changed, so that other pull requests do not need codeberg.org.
+      - name: Forgejo starts with the real settings
+        run: |
+          changed=$(git diff --name-only HEAD^1 HEAD -- server/ tools/forgejo/ .github/workflows/ci.yml)
+          if [ -n "$changed" ]; then tools/forgejo/check.sh; else echo "Nothing of it has changed."; fi
 
   # GearsBot challenge bundle (ADR 0020): the committed bundle in
   # sim/gears/challenges_basic/ must match the pinned upstream commit, and the
@@ -131,7 +141,7 @@ jobs:
         run: >-
           shellcheck -x server/setup.sh server/site.sh server/access/access.sh server/security-agent/install.sh
           server/more.sh server/app/*.sh server/app/command
-          server/git/*.sh server/git/command tools/rehearsal/*.sh
+          server/git/*.sh server/git/command tools/rehearsal/*.sh tools/forgejo/*.sh
 
       - name: Rules for sudo
         run: for file in server/sudo/*; do sudo visudo -cf "$file"; done
