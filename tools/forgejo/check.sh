@@ -38,7 +38,7 @@ done
 [ "$health" = healthy ] || failed "Forgejo does not get healthy (status: $health)"
 echo "Forgejo is healthy: $(docker inspect -f '{{.Config.Image}}' "$id")"
 
-image=$(sed -n 's/^ *image: \(caddy:.*\)$/\1/p' server/app/compose.yaml)
+image=$(sed -n '/^  caddy:/,/^  [a-z]/s/^ *image: *//p' server/app/compose.yaml)
 again docker pull -q "$image" >/dev/null
 caddy_test=()
 # shellcheck source=server/site.sh

@@ -10,7 +10,7 @@ Next project, approved by the maintainer 2026-11-21:
 [`GEARSBOT_BRIEF.md`](GEARSBOT_BRIEF.md) (GearsBot simulator; see
 "GearsBot" below).
 
-_Last updated: 2027-01-02 (PR "Build Caddy ourselves and every image again once a week")_
+_Last updated: 2027-01-02 (PR "Run our own Caddy image on the server")_
 
 ## Live
 
@@ -681,12 +681,11 @@ Overview: `gh issue list`. At the time of writing:
 | # | Topic | Who |
 |---|---|---|
 | #172 | Django 5.2.19 → 5.2.20 (CVE-2026-132092 CRITICAL, CVE-2026-124827 HIGH) and glibc deb13u6, found by the Trivy scan of the live image on 2026-12-14; fixed in `uv.lock` by this PR, **deploy pending** | Claude Code (deploy) |
-| #170 | Weekly Trivy scan red: own Caddy image and a weekly rebuild of every image (ADR 0026); the server uses it after the next deploy of the machine | Claude |
+| #170 | Weekly Trivy scan red: own Caddy image and a weekly rebuild of every image (ADR 0026); closed by the PR that puts it on the server | Claude |
 
 ## Next steps
 
-1. #170: switch `server/app/compose.yaml` to the own Caddy image and deploy the
-   machine, then run the Trivy workflow.
+1. After a Monday: is the weekly Trivy run green by itself (ADR 0026)?
 2. The go-live checklist (deployment.md, section 9) until the
    maintainer declares the app productive.
 3. Maintainer: manual test of the live update (the phone upload itself
